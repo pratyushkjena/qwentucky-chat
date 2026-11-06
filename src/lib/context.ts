@@ -68,6 +68,7 @@ export async function countContext(
     })
     if (!res.ok) throw new Error(String(res.status))
     const { count, maxModelLen } = (await res.json()) as { count: number; maxModelLen?: number }
+    if (typeof count !== 'number') throw new Error('no token count') // server without a usable /tokenize: estimate
     return { used: count + imgTokens, limit: maxModelLen ?? CONTEXT_TOKENS, exact: imgTokens === 0 }
   } catch (e) {
     if ((e as Error).name === 'AbortError') throw e

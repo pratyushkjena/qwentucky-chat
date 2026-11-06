@@ -17,6 +17,14 @@ import { ensureSearxng } from './searxng.ts'
 
 const FALLBACK_MODEL = 'qwen3.8-27b-obliterated'
 
+/**
+ * QT_PUBLIC=1 when the app is reachable by other people (e.g. behind a reverse proxy on a server):
+ * the base URL can't be changed from Settings (that would send the API key to any URL), and /api/* only
+ * forwards the model endpoints the app and VS Code use.
+ */
+const PUBLIC_MODE = process.env.QT_PUBLIC === '1'
+const PUBLIC_API_PATHS = /^\/(models|chat\/completions|completions)(\?[^/]*)?$/
+
 export type ErrorKind = 'auth' | 'down' | 'config' | 'upstream' | 'forbidden'
 
 interface Env {
@@ -195,6 +203,7 @@ async function handleConfig(req: IncomingMessage, res: ServerResponse, envPath: 
     })
   }
   if (req.method === 'POST') {
+    if (PUBLIC_MODE) return sendError(res, 403, 'forbidden', 'The server address is fixed by the administrator on this deployment.')
     if (!String(req.headers['content-type'] ?? '').includes('application/json')) {
       return sendError(res, 415, 'forbidden', 'Expected application/json')
     }
@@ -261,22 +270,46 @@ async function handleTokenize(req: IncomingMessage, res: ServerResponse, envPath
   }
   // vLLM serves /tokenize at the server root, next to /v1.
   const root = env.baseUrl.replace(/\/v1$/, '')
+  const headers = { Authorization: `Bearer ${env.apiKey}`, 'Content-Type': 'application/json' }
   try {
     const upstream = await fetch(`${root}/tokenize`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${env.apiKey}`, 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ model: await resolveModel(env), add_generation_prompt: true, ...body }),
       signal: AbortSignal.timeout(30_000),
     })
     if (!upstream.ok) return sendError(res, upstream.status, 'upstream', upstreamMessage(await upstream.text()))
-    const json = (await upstream.json()) as { count: number; max_model_len?: number }
-    return sendJson(res, { count: json.count, maxModelLen: json.max_model_len })
+    const json = (await upstream.json()) as { count?: number; max_model_len?: number }
+    if (typeof json.count === 'number') return sendJson(res, { count: json.count, maxModelLen: json.max_model_len })
+    // llama.cpp's llama-server answers vLLM-style requests with {}: render the chat template, then count its tokens.
+    return sendJson(res, await llamaCppTokenCount(root, headers, body))
   } catch (e) {
     return sendError(res, 502, 'down', 'Token count unavailable', describeNetworkError(e))
   }
 }
 
+async function llamaCppTokenCount(root: string, headers: Record<string, string>, body: Record<string, unknown>) {
+  const post = async (p: string, payload: unknown) => {
+    const r = await fetch(`${root}${p}`, { method: 'POST', headers, body: JSON.stringify(payload), signal: AbortSignal.timeout(30_000) })
+    if (!r.ok) throw new Error(`${p}: HTTP ${r.status}`)
+    return r.json()
+  }
+  const { prompt } = (await post('/apply-template', { ...body, add_generation_prompt: true })) as { prompt: string }
+  const { tokens } = (await post('/tokenize', { content: prompt })) as { tokens: unknown[] }
+  let maxModelLen: number | undefined
+  try {
+    const props = (await (await fetch(`${root}/props`, { headers, signal: AbortSignal.timeout(10_000) })).json()) as {
+      default_generation_settings?: { n_ctx?: number }
+    }
+    maxModelLen = props.default_generation_settings?.n_ctx
+  } catch {
+    // context size is optional
+  }
+  return { count: tokens.length, maxModelLen }
+}
+
 async function handleApi(req: IncomingMessage, res: ServerResponse, envPath: string, subpath: string) {
+  if (PUBLIC_MODE && !PUBLIC_API_PATHS.test(subpath)) return sendError(res, 404, 'forbidden', 'Not found')
   const env = readEnv(envPath)
   if (!env.baseUrl) return sendError(res, 500, 'config', 'QWEN_BASE_URL is not set. Add it to .env or set it in Settings.')
   if (!env.apiKey) return sendError(res, 500, 'config', 'QWEN_API_KEY is not set in .env.')
