@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import type { Conversation } from '../types'
+import type { Conversation, CurrentUser } from '../types'
 import { groupByDate } from '../lib/util'
 import { CheckIcon, PencilIcon, PlusIcon, SearchIcon, SettingsIcon, TrashIcon, XIcon } from './icons'
 
@@ -15,6 +15,13 @@ interface Props {
   onRename: (id: string, title: string) => void
   onDelete: (id: string) => void
   onOpenSettings: () => void
+  user: CurrentUser
+  onOpenAccount: () => void
+  /** Chats found in this browser's old local storage, offered for import. */
+  importCount: number
+  onImport: () => void
+  /** Changes not yet saved to the server. */
+  unsaved: boolean
 }
 
 function matches(c: Conversation, q: string) {
@@ -175,7 +182,33 @@ export function Sidebar(props: Props) {
         ))}
       </nav>
 
+      {props.importCount > 0 && (
+        <div className="mx-2 mb-2 rounded-lg border border-accent/40 bg-surface/70 p-2.5 text-xs text-muted">
+          {props.importCount} chat{props.importCount === 1 ? '' : 's'} from before accounts are still only in this browser.
+          <button type="button" onClick={props.onImport} className="mt-1.5 block font-medium text-accent hover:underline">
+            Import to my account
+          </button>
+        </div>
+      )}
+
       <div className="border-t border-line p-2">
+        <button
+          type="button"
+          onClick={props.onOpenAccount}
+          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-muted hover:bg-surface hover:text-fg"
+          title={props.user.email}
+        >
+          <span className="grid size-5 shrink-0 place-items-center rounded-full bg-surface-3 text-[11px] font-semibold text-fg">
+            {(props.user.name || props.user.email).slice(0, 1).toUpperCase()}
+          </span>
+          <span className="truncate">{props.user.name || props.user.email}</span>
+          {props.user.role === 'admin' && <span className="rounded border border-line px-1 text-[10px] text-faint">admin</span>}
+          {props.unsaved && (
+            <span className="ml-auto text-xs text-warning" title="Some changes haven't reached the server yet. Retrying.">
+              Saving…
+            </span>
+          )}
+        </button>
         <button
           type="button"
           onClick={props.onOpenSettings}

@@ -168,6 +168,13 @@ export function SettingsDialog({ settings, onChange, server, onServerChange, onT
 
         <div className="space-y-7 overflow-y-auto px-5 py-5">
           <Section title="Connection">
+            {server?.managed ? (
+              <p className="text-sm text-muted">
+                The model server is managed by your administrator{server.baseUrl ? <> (<code className="font-mono text-[13px]">{server.baseUrl}</code>)</> : null}.
+                Its address and key stay on the server.
+              </p>
+            ) : (
+              <>
             <Field
               label="Base URL"
               hint={
@@ -214,6 +221,9 @@ export function SettingsDialog({ settings, onChange, server, onServerChange, onT
                 <span className="text-danger">missing. Add QWEN_API_KEY to .env.</span>
               )}
             </div>
+
+              </>
+            )}
 
             <div className="rounded-xl border border-line bg-surface/60 p-3">
               <div className="flex items-center gap-3">

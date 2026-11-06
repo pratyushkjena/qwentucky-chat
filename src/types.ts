@@ -144,6 +144,16 @@ export interface ServerConfig {
   baseUrl: string
   model: string
   hasKey: boolean
-  envPath: string
+  envPath?: string
+  /** True when the model server is configured on the qt-chat server (not editable from the app). */
+  managed?: boolean
   search?: { url: string; available: boolean }
+}
+
+/** Signed-in account. */
+export interface CurrentUser {
+  id: string
+  name: string
+  email: string
+  role: 'admin' | 'member'
 }

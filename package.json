@@ -4,16 +4,25 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite --open",
+    "dev": "concurrently -k -n api,web -c blue,green \"npm:dev:api\" \"npm:dev:web\"",
+    "dev:api": "tsx watch server/index.ts",
+    "dev:web": "vite --open",
     "build": "tsc -b && vite build",
-    "preview": "vite preview --open",
+    "start": "NODE_ENV=production tsx server/index.ts",
     "typecheck": "tsc -b",
+    "db:generate": "drizzle-kit generate",
+    "create-admin": "tsx scripts/create-admin.ts",
     "test:stream": "node scripts/test-stream.ts",
     "search:setup": "bash scripts/setup-searxng.sh"
   },
   "dependencies": {
+    "@hono/node-server": "^2.1.6",
     "@mozilla/readability": "^0.6.0",
+    "better-auth": "^1.7.18",
+    "better-sqlite3": "^12.11.1",
+    "drizzle-orm": "^0.45.4",
     "highlight.js": "^11.12.0",
+    "hono": "^4.13.16",
     "idb-keyval": "^6.3.0",
     "katex": "^0.19.1",
     "linkedom": "^0.18.15",
@@ -28,11 +37,15 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.3",
+    "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",
+    "concurrently": "^9.2.5",
+    "drizzle-kit": "^0.31.11",
     "tailwindcss": "^4.3.3",
+    "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.3.5"
   }

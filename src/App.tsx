@@ -5,8 +5,20 @@ import type { ApiMessage } from './lib/attachments'
 import { MAX_TOOL_ROUNDS, executeTool, parseToolArgs, type ToolOptions } from './lib/tools'
 import { countContext, liveMessages, prepareRequest, summarisable, summarise, type ContextUsage } from './lib/context'
 import { warmUpPython } from './lib/python'
-import { deleteConversation, loadConversations, loadSettings, saveConversation, saveSettings } from './lib/store'
+import {
+  deleteConversation,
+  listConversations,
+  loadCachedSettings,
+  loadConversation,
+  loadLegacyConversations,
+  loadServerSettings,
+  saveSettings,
+  syncConversation,
+  type SyncPayload,
+} from './lib/store'
 import { autoTitle, uid } from './lib/util'
+import type { CurrentUser } from './types'
+import { AccountDialog } from './components/AccountDialog'
 import { ChatView } from './components/ChatView'
 import type { ComposerHandle } from './components/Composer'
 import { SettingsDialog } from './components/SettingsDialog'
@@ -29,41 +41,133 @@ function useTheme(theme: Settings['theme']) {
   }, [theme])
 }
 
-/** Persist conversations to IndexedDB: only the ones whose object identity changed, at most every 500 ms. */
-function usePersistence(conversations: Conversation[], loaded: boolean) {
+const metaOf = (c: Conversation): NonNullable<SyncPayload['conversation']> => ({
+  title: c.title,
+  autoTitle: c.autoTitle,
+  systemPrompt: c.systemPrompt,
+  summary: c.summary,
+  createdAt: c.createdAt,
+  updatedAt: c.updatedAt,
+})
+
+/**
+ * Keeps the server in step with local state. `synced` holds the last version of each conversation the server
+ * confirmed; every flush sends only what changed since (new/edited messages, removed messages, metadata).
+ * Conversations listed but not opened yet have no messages locally, so their messages are never touched.
+ */
+function useServerSync(conversations: Conversation[], loaded: boolean) {
   const latest = useRef(conversations)
   latest.current = conversations
-  const saved = useRef<Map<string, Conversation> | null>(null)
+  const synced = useRef(new Map<string, Conversation>())
+  /** Listed from the server but messages not fetched yet. */
+  const unloaded = useRef(new Set<string>())
+  /** Attachment ids the server already has (sent without their bytes). */
+  const knownFiles = useRef(new Set<string>())
   const timer = useRef<number | null>(null)
+  const running = useRef(false)
+  const again = useRef(false)
+  const [unsaved, setUnsaved] = useState(false)
 
-  const flush = useCallback(() => {
-    timer.current = null
-    const prev = saved.current
-    if (!prev) return
-    const next = new Map(latest.current.map((c) => [c.id, c]))
-    for (const c of latest.current) if (prev.get(c.id) !== c) saveConversation(c).catch(console.error)
-    for (const id of prev.keys()) if (!next.has(id)) deleteConversation(id).catch(console.error)
-    saved.current = next
+  const remember = useCallback((c: Conversation, withMessages: boolean) => {
+    synced.current.set(c.id, c)
+    if (withMessages) {
+      unloaded.current.delete(c.id)
+      for (const m of c.messages) for (const a of m.attachments ?? []) knownFiles.current.add(a.id)
+    } else unloaded.current.add(c.id)
   }, [])
 
-  useEffect(() => {
-    if (!loaded) return
-    if (saved.current === null) {
-      saved.current = new Map(conversations.map((c) => [c.id, c]))
+  const strip = (m: ChatMessage): ChatMessage =>
+    m.attachments?.some((a) => knownFiles.current.has(a.id))
+      ? {
+          ...m,
+          attachments: m.attachments.map((a) =>
+            !knownFiles.current.has(a.id) ? a : a.kind === 'image' ? { ...a, dataUrl: '' } : { ...a, text: '' },
+          ),
+        }
+      : m
+
+  const flush = useCallback(async () => {
+    timer.current = null
+    if (running.current) {
+      again.current = true
       return
     }
-    if (timer.current === null) timer.current = window.setTimeout(flush, 500)
-  }, [conversations, loaded, flush])
+    running.current = true
+    let failed = false
+    try {
+      for (const c of latest.current) {
+        const prev = synced.current.get(c.id)
+        if (prev === c) continue
+        const payload: SyncPayload = { conversation: metaOf(c) }
+        if (!unloaded.current.has(c.id)) {
+          const before = new Map((prev?.messages ?? []).map((m, i) => [m.id, { m, i }]))
+          const upserts = c.messages.flatMap((m, seq) => {
+            const b = before.get(m.id)
+            return b && b.m === m && b.i === seq ? [] : [{ message: strip(m), seq }]
+          })
+          const keep = new Set(c.messages.map((m) => m.id))
+          const deletes = [...before.keys()].filter((id) => !keep.has(id))
+          if (upserts.length) payload.upserts = upserts
+          if (deletes.length) payload.deletes = deletes
+        }
+        try {
+          await syncConversation(c.id, payload)
+          remember(c, !unloaded.current.has(c.id))
+        } catch (e) {
+          console.error('Saving conversation failed', e)
+          failed = true
+        }
+      }
+    } finally {
+      running.current = false
+      setUnsaved(failed)
+      if (failed) timer.current = window.setTimeout(flush, 5000)
+      else if (again.current) {
+        again.current = false
+        timer.current = window.setTimeout(flush, 0)
+      }
+    }
+  }, [remember])
 
   useEffect(() => {
-    window.addEventListener('pagehide', flush)
-    return () => window.removeEventListener('pagehide', flush)
+    if (loaded && timer.current === null) timer.current = window.setTimeout(flush, 600)
+  }, [conversations, loaded, flush])
+
+  // Warn before closing the tab with unsaved changes.
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      const dirty = latest.current.some((c) => synced.current.get(c.id) !== c)
+      if (dirty) {
+        flush()
+        e.preventDefault()
+      }
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
   }, [flush])
+
+  const isDirty = useCallback((id: string) => {
+    const c = latest.current.find((x) => x.id === id)
+    return Boolean(c && synced.current.get(id) !== c)
+  }, [])
+
+  const forget = useCallback((id: string) => {
+    synced.current.delete(id)
+    unloaded.current.delete(id)
+  }, [])
+
+  const isUnloaded = useCallback((id: string) => unloaded.current.has(id), [])
+
+  return useMemo(() => ({ remember, forget, isDirty, isUnloaded, synced, unsaved }), [remember, forget, isDirty, isUnloaded, unsaved])
 }
 
-export default function App() {
-  const [settings, setSettings] = useState<Settings>(loadSettings)
+export default function App({ user, sessionToken, onUserChanged }: { user: CurrentUser; sessionToken?: string; onUserChanged: () => void }) {
+  const [settings, setSettings] = useState<Settings>(loadCachedSettings)
+  const settingsReady = useRef(false)
   const [conversations, setConversations] = useState<Conversation[]>([])
+  const [accountOpen, setAccountOpen] = useState<false | 'profile' | 'import'>(false)
+  const [legacyCount, setLegacyCount] = useState(0)
+  const [loadingConv, setLoadingConv] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [activeId, setActiveId] = useState<string | null>(null)
   const [draftSystemPrompt, setDraftSystemPrompt] = useState(settings.defaultSystemPrompt)
@@ -83,9 +187,26 @@ export default function App() {
   const composerRef = useRef<ComposerHandle>(null)
 
   useTheme(settings.theme)
-  usePersistence(conversations, loaded)
+  const sync = useServerSync(conversations, loaded)
 
-  useEffect(() => saveSettings(settings), [settings])
+  // Settings follow the account: load the server copy, then save changes back (debounced).
+  useEffect(() => {
+    loadServerSettings()
+      .then((s) => {
+        if (s) setSettings(s)
+        else saveSettings(settings).catch(() => {}) // first sign-in: keep this browser's settings
+      })
+      .catch(() => {})
+      .finally(() => {
+        settingsReady.current = true
+      })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  useEffect(() => {
+    if (!settingsReady.current) return
+    const t = setTimeout(() => saveSettings(settings).catch(console.error), 400)
+    return () => clearTimeout(t)
+  }, [settings])
   useEffect(() => setThinking(settings.thinkingDefault), [settings.thinkingDefault])
   useEffect(() => setWebSearch(settings.webSearchDefault), [settings.webSearchDefault])
   useEffect(() => setPython(settings.pythonDefault), [settings.pythonDefault])
@@ -103,10 +224,14 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    loadConversations().then((cs) => {
-      setConversations(cs)
-      setLoaded(true)
-    })
+    listConversations()
+      .then((cs) => {
+        cs.forEach((c) => sync.remember(c, false))
+        setConversations(cs)
+      })
+      .catch(console.error)
+      .finally(() => setLoaded(true))
+    loadLegacyConversations().then((cs) => setLegacyCount(cs.length))
     getServerConfig()
       .then(setServer)
       .catch(() => {})
@@ -143,6 +268,83 @@ export default function App() {
   const updateConv = useCallback((id: string, fn: (c: Conversation) => Conversation) => {
     setConversations((cs) => cs.map((c) => (c.id === id ? fn(c) : c)))
   }, [])
+
+  // Fetch a conversation's messages the first time it's opened.
+  useEffect(() => {
+    if (!activeId || !sync.isUnloaded(activeId)) return
+    let cancelled = false
+    setLoadingConv(activeId)
+    loadConversation(activeId)
+      .then((full) => {
+        if (cancelled) return
+        sync.remember(full, true)
+        setConversations((cs) => cs.map((c) => (c.id === full.id ? full : c)))
+      })
+      .catch(console.error)
+      .finally(() => !cancelled && setLoadingConv(null))
+    return () => {
+      cancelled = true
+    }
+  }, [activeId, sync])
+
+  // Pick up changes made on other devices: on focus and every 30 s.
+  const streamingRef = useRef(streaming)
+  streamingRef.current = streaming
+  const convsRef = useRef(conversations)
+  convsRef.current = conversations
+  const refreshFromServer = useCallback(async () => {
+    let rows: Conversation[]
+    try {
+      rows = await listConversations()
+    } catch {
+      return
+    }
+    const onServer = new Map(rows.map((r) => [r.id, r]))
+    const busy = (id: string) => Boolean(streamingRef.current[id]) || sync.isDirty(id)
+    // Decide from the latest state (not inside a state updater, which React may run later or twice).
+    const current = convsRef.current
+    const local = new Map(current.map((c) => [c.id, c]))
+    const removed = new Set<string>()
+    const metaUpdates = new Map<string, Conversation>()
+    const reload: string[] = []
+    for (const c of current) {
+      const s = onServer.get(c.id)
+      if (!s) {
+        // Deleted elsewhere (it had been saved before), unless we have unsaved work in it.
+        if (sync.synced.current.has(c.id) && !busy(c.id)) removed.add(c.id)
+      } else if (!busy(c.id) && s.updatedAt > c.updatedAt) {
+        if (sync.isUnloaded(c.id)) metaUpdates.set(c.id, s)
+        else reload.push(c.id)
+      }
+    }
+    const added = rows.filter((r) => !local.has(r.id))
+    removed.forEach((id) => sync.forget(id))
+    metaUpdates.forEach((s) => sync.remember(s, false))
+    added.forEach((r) => sync.remember(r, false))
+    if (removed.size || metaUpdates.size || added.length) {
+      setConversations((cs) => [...cs.filter((c) => !removed.has(c.id)).map((c) => metaUpdates.get(c.id) ?? c), ...added.filter((r) => !cs.some((c) => c.id === r.id))])
+      if (activeId && removed.has(activeId)) setActiveId(null)
+    }
+    for (const id of reload) {
+      loadConversation(id)
+        .then((full) => {
+          if (streamingRef.current[id] || sync.isDirty(id)) return
+          sync.remember(full, true)
+          setConversations((cs) => cs.map((c) => (c.id === id ? full : c)))
+        })
+        .catch(() => {})
+    }
+  }, [sync, activeId])
+  useEffect(() => {
+    if (!loaded) return
+    const onFocus = () => refreshFromServer()
+    window.addEventListener('focus', onFocus)
+    const t = window.setInterval(refreshFromServer, 30_000)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      window.clearInterval(t)
+    }
+  }, [loaded, refreshFromServer])
 
   const runCompletion = useCallback(
     async (
@@ -348,7 +550,7 @@ export default function App() {
       }
       const title = autoTitle(text.trim() ? text : attachments.map((a) => a.name).join(', '))
       if (active) {
-        if (streaming[active.id]) return
+        if (streaming[active.id] || sync.isUnloaded(active.id)) return
         if (active.autoTitle && active.messages.length === 0) updateConv(active.id, (c) => ({ ...c, title }))
         runCompletion(active.id, [...active.messages, userMsg], active.systemPrompt, active.summary, thinking, toolOpts)
         return
@@ -367,7 +569,7 @@ export default function App() {
       setActiveId(conv.id)
       runCompletion(conv.id, [userMsg], conv.systemPrompt, undefined, thinking, toolOpts)
     },
-    [active, streaming, draftSystemPrompt, thinking, toolOpts, runCompletion, updateConv],
+    [active, streaming, draftSystemPrompt, thinking, toolOpts, runCompletion, updateConv, sync],
   )
 
   const edit = useCallback(
@@ -449,8 +651,11 @@ export default function App() {
       controllers.current.get(id)?.abort()
       setConversations((cs) => cs.filter((c) => c.id !== id))
       if (id === activeId) setActiveId(null)
+      const wasSaved = sync.synced.current.has(id)
+      sync.forget(id)
+      if (wasSaved) deleteConversation(id).catch(console.error)
     },
-    [activeId],
+    [activeId, sync],
   )
 
   const select = useCallback((id: string) => {
@@ -487,6 +692,11 @@ export default function App() {
           onRename={(id, title) => updateConv(id, (c) => ({ ...c, title, autoTitle: false }))}
           onDelete={remove}
           onOpenSettings={() => setSettingsOpen(true)}
+          user={user}
+          onOpenAccount={() => setAccountOpen('profile')}
+          importCount={legacyCount}
+          onImport={() => setAccountOpen('import')}
+          unsaved={sync.unsaved}
         />
       )}
       <ChatView
@@ -527,6 +737,24 @@ export default function App() {
           onServerChange={setServer}
           onTested={(r) => setConnection(r.ok ? { status: 'ok', model: r.model } : { status: 'error', message: r.message })}
           onClose={() => setSettingsOpen(false)}
+        />
+      )}
+      {loadingConv && loadingConv === activeId && (
+        <div className="pointer-events-none fixed top-4 left-1/2 z-40 -translate-x-1/2 rounded-full border border-line bg-surface px-3 py-1 text-xs text-muted shadow">
+          Loading chat…
+        </div>
+      )}
+      {accountOpen && (
+        <AccountDialog
+          user={user}
+          sessionToken={sessionToken}
+          initialTab={accountOpen}
+          onImported={() => {
+            refreshFromServer()
+            loadLegacyConversations().then((cs) => setLegacyCount(cs.length))
+          }}
+          onRenamed={onUserChanged}
+          onClose={() => setAccountOpen(false)}
         />
       )}
     </div>

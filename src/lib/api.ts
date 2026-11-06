@@ -39,9 +39,10 @@ async function request(input: string, init?: RequestInit): Promise<Response> {
     throw new ApiError({
       kind: 'proxy',
       status: 0,
-      message: 'Lost contact with the local dev server. Is `npm run dev` still running?',
+      message: 'Lost contact with the qt-chat server. Check your internet connection.',
     })
   }
+  if (res.status === 401) window.dispatchEvent(new Event('qt:signed-out'))
   if (!res.ok) throw await errorFrom(res)
   return res
 }
@@ -106,16 +107,16 @@ export async function* streamChat(req: ChatRequest, signal: AbortSignal): AsyncG
 export function describeError(e: ApiErrorInfo): { title: string; hint?: string } {
   switch (e.kind) {
     case 'auth':
-      return { title: 'API key rejected (401)', hint: 'Check QWEN_API_KEY in .env. Changes are picked up without a restart.' }
+      return { title: 'Signed out', hint: 'Your session ended. Sign in again to continue.' }
     case 'down':
       return {
         title: 'Model server unreachable',
-        hint: 'The Cloudflare tunnel may have restarted with a new URL. Update the base URL in Settings.',
+        hint: 'The model may be restarting. Try again in a minute; if it keeps happening, tell an admin.',
       }
     case 'config':
-      return { title: 'Configuration problem', hint: 'Open Settings, or edit .env.' }
+      return { title: 'Server configuration problem', hint: 'An admin needs to check the model settings in the server’s .env.' }
     case 'proxy':
-      return { title: 'Local proxy not responding', hint: 'Restart it with `npm run dev`.' }
+      return { title: 'qt-chat server not responding', hint: 'Check your connection, then try again.' }
     case 'interrupted':
       return { title: 'Stream interrupted', hint: 'The connection dropped before the answer finished. Try regenerating.' }
     default:
