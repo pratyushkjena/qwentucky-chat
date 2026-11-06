@@ -133,7 +133,7 @@ Key changes from today:
 *Goal: a safe base to build on.*
 
 - [x] Git repository, `.env` and secrets ignored
-- [ ] Push to GitHub (`pratyushkjena/qwentucky-chat`, private)
+- [x] Push to GitHub (`pratyushkjena/qwentucky-chat`, private)
 - [ ] GitHub Actions CI: install, typecheck, build, and the offline streaming-parser tests on every push
 - [ ] Branches: `main` always works, feature branches with pull requests
 - [ ] Split `scripts/test-stream.ts` into offline tests (in CI) and live tests (run by hand)
