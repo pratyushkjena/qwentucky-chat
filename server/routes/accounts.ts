@@ -18,7 +18,7 @@ const { invites, user, auditLog } = schema
 const INVITE_DAYS = 7
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
-const clientIp = (req: Request) => req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? null
+const clientIp = (req: Request) => req.headers.get('x-client-ip') ?? null
 
 export function audit(actorId: string | null, action: string, target: string | null, details: unknown, req?: Request) {
   db.insert(auditLog)

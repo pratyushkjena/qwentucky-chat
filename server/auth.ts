@@ -55,7 +55,7 @@ export const auth = betterAuth({
   advanced: {
     cookiePrefix: 'qt',
     useSecureCookies: config.publicUrl.startsWith('https://'),
-    ipAddress: { ipAddressHeaders: ['x-forwarded-for'] },
+    ipAddress: { ipAddressHeaders: ['x-client-ip'] }, // set by the reverse proxy from the trusted end of X-Forwarded-For
   },
   plugins: [admin({ defaultRole: 'member', adminRoles: ['admin'] })],
 })
