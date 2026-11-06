@@ -1,0 +1,285 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Theme tokens. Dark is the default; .light flips them. */
+:root,
+.dark {
+  --bg: #0e0f11;
+  --sidebar: #131417;
+  --surface: #191a1e;
+  --surface-2: #212328;
+  --surface-3: #2a2c33;
+  --border: #2a2c32;
+  --text: #e7e8eb;
+  --muted: #a0a3ad;
+  --faint: #6e717b;
+  --accent: #8f80f7;
+  --accent-strong: #7c6cf0;
+  --accent-fg: #ffffff;
+  --danger: #f0646d;
+  --success: #4cc38a;
+  --warning: #e3b457;
+  --code-bg: #121316;
+  --hl-comment: #7a7f8a;
+  --hl-keyword: #ff7b9c;
+  --hl-string: #a5d6a7;
+  --hl-number: #f8c37c;
+  --hl-title: #c3a6ff;
+  --hl-attr: #7fd3ff;
+  --hl-built: #ffab70;
+  color-scheme: dark;
+}
+.light {
+  --bg: #ffffff;
+  --sidebar: #f6f6f8;
+  --surface: #f2f2f5;
+  --surface-2: #e9e9ee;
+  --surface-3: #dddde4;
+  --border: #e2e2e8;
+  --text: #1b1c20;
+  --muted: #5b5e69;
+  --faint: #8a8d97;
+  --accent: #6d5ce8;
+  --accent-strong: #5b49e0;
+  --accent-fg: #ffffff;
+  --danger: #d83a45;
+  --success: #1f9d63;
+  --warning: #b07c10;
+  --code-bg: #f6f7f9;
+  --hl-comment: #6e7781;
+  --hl-keyword: #cf222e;
+  --hl-string: #0a7d3c;
+  --hl-number: #b35900;
+  --hl-title: #8250df;
+  --hl-attr: #0550ae;
+  --hl-built: #953800;
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-sidebar: var(--sidebar);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-line: var(--border);
+  --color-fg: var(--text);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-accent-strong: var(--accent-strong);
+  --color-accent-fg: var(--accent-fg);
+  --color-danger: var(--danger);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+::selection {
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--surface-3) transparent;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+/* Text fields show focus through their own border/ring instead. */
+textarea:focus-visible,
+input:not([type='checkbox']):focus-visible {
+  outline: none;
+}
+
+/* ---------- Markdown ---------- */
+.md {
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.md > :first-child {
+  margin-top: 0;
+}
+.md > :last-child {
+  margin-bottom: 0;
+}
+.md p,
+.md ul,
+.md ol,
+.md blockquote,
+.md table,
+.md .code-block,
+.md .katex-display {
+  margin: 0.85em 0;
+}
+.md h1,
+.md h2,
+.md h3,
+.md h4 {
+  font-weight: 650;
+  line-height: 1.3;
+  margin: 1.4em 0 0.6em;
+}
+.md h1 {
+  font-size: 1.5em;
+}
+.md h2 {
+  font-size: 1.28em;
+}
+.md h3 {
+  font-size: 1.12em;
+}
+.md ul {
+  list-style: disc;
+  padding-left: 1.5em;
+}
+.md ol {
+  list-style: decimal;
+  padding-left: 1.6em;
+}
+.md li {
+  margin: 0.3em 0;
+}
+.md li > p {
+  margin: 0.3em 0;
+}
+.md li::marker {
+  color: var(--faint);
+}
+.md a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.md strong {
+  font-weight: 650;
+}
+.md blockquote {
+  border-left: 3px solid var(--surface-3);
+  padding-left: 1em;
+  color: var(--muted);
+}
+.md hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 1.5em 0;
+}
+.md :not(pre) > code {
+  font-family: var(--font-mono);
+  font-size: 0.87em;
+  background: var(--surface-2);
+  border-radius: 5px;
+  padding: 0.12em 0.38em;
+}
+.md table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 0.93em;
+}
+.md th,
+.md td {
+  border: 1px solid var(--border);
+  padding: 0.4em 0.75em;
+  text-align: left;
+}
+.md th {
+  background: var(--surface);
+  font-weight: 600;
+}
+.md img {
+  max-width: 100%;
+  border-radius: 8px;
+}
+.md .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.25em 0;
+}
+
+/* ---------- Syntax highlighting (highlight.js classes) ---------- */
+.hljs-comment,
+.hljs-quote {
+  color: var(--hl-comment);
+  font-style: italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-meta .hljs-keyword,
+.hljs-doctag,
+.hljs-section {
+  color: var(--hl-keyword);
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-addition,
+.hljs-meta .hljs-string {
+  color: var(--hl-string);
+}
+.hljs-number,
+.hljs-literal,
+.hljs-symbol,
+.hljs-bullet {
+  color: var(--hl-number);
+}
+.hljs-title,
+.hljs-title.function_,
+.hljs-title.class_,
+.hljs-name {
+  color: var(--hl-title);
+}
+.hljs-attr,
+.hljs-attribute,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-property,
+.hljs-selector-class,
+.hljs-selector-id {
+  color: var(--hl-attr);
+}
+.hljs-built_in,
+.hljs-type,
+.hljs-params,
+.hljs-meta {
+  color: var(--hl-built);
+}
+.hljs-deletion {
+  color: var(--danger);
+}
+.hljs-emphasis {
+  font-style: italic;
+}
+.hljs-strong {
+  font-weight: 700;
+}
+
+/* Blinking caret shown at the end of a streaming answer */
+.streaming-caret > :last-child::after {
+  content: '';
+  display: inline-block;
+  width: 0.5em;
+  height: 1.05em;
+  margin-left: 2px;
+  vertical-align: -0.15em;
+  background: var(--accent);
+  border-radius: 1px;
+  animation: caret 1s steps(1) infinite;
+}
+@keyframes caret {
+  50% {
+    opacity: 0;
+  }
+}
