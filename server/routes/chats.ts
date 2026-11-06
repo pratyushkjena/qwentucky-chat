@@ -13,6 +13,7 @@ import { Hono } from 'hono'
 import type { AppEnv } from '../app.ts'
 import { config } from '../config.ts'
 import { db, schema } from '../db/index.ts'
+import { activeGeneration } from '../generate.ts'
 import { jsonError } from '../model.ts'
 
 const { conversations, messages, files, userSettings } = schema
@@ -241,12 +242,13 @@ chatRoutes.get('/api/chats', (c) => {
     .where(and(eq(conversations.userId, c.get('user')!.id), eq(conversations.archived, false)))
     .orderBy(desc(conversations.updatedAt))
     .all()
-  return c.json(rows.map(toWireConversation))
+  return c.json(rows.map((r) => ({ ...toWireConversation(r), ...(activeGeneration(r.id) ? { generating: true } : {}) })))
 })
 
-chatRoutes.get('/api/chats/:id', (c) => {
-  const conv = ownConversation(c.get('user')!.id, c.req.param('id'))
-  if (!conv) return jsonError(404, 'forbidden', 'Conversation not found')
+/** A conversation with messages and attachments (images inline as data URLs), or null if it isn't the user's. */
+export function loadConversationWire(userId: string, id: string) {
+  const conv = ownConversation(userId, id)
+  if (!conv) return null
   const msgs = db.select().from(messages).where(eq(messages.conversationId, conv.id)).orderBy(asc(messages.seq)).all()
   const ids = msgs.map((m) => m.id)
   const fileRows = ids.length
@@ -257,7 +259,19 @@ chatRoutes.get('/api/chats/:id', (c) => {
     const a = toWireAttachment(f)
     if (a && f.messageId) byMsg.set(f.messageId, [...(byMsg.get(f.messageId) ?? []), a])
   }
-  return c.json({ ...toWireConversation(conv), messages: msgs.map((m) => toWireMessage(m, byMsg.get(m.id) ?? [])) })
+  return { ...toWireConversation(conv), messages: msgs.map((m) => toWireMessage(m, byMsg.get(m.id) ?? [])) }
+}
+
+chatRoutes.get('/api/chats/:id', (c) => {
+  const conv = loadConversationWire(c.get('user')!.id, c.req.param('id'))
+  if (!conv) return jsonError(404, 'forbidden', 'Conversation not found')
+  const gen = activeGeneration(conv.id)
+  // While a reply is being written, show its latest state (the database copy lags by up to a second).
+  return c.json({
+    ...conv,
+    generating: Boolean(gen),
+    messages: gen ? conv.messages.map((m) => (m.id === gen.message.id ? gen.message : m)) : conv.messages,
+  })
 })
 
 chatRoutes.post('/api/chats/:id/sync', async (c) => {
@@ -277,6 +291,9 @@ chatRoutes.post('/api/chats/:id/sync', async (c) => {
     const meta = body.conversation != null ? validateMeta(body.conversation) : null
     if (!existing && !meta) return jsonError(404, 'forbidden', 'Conversation not found')
 
+    if (activeGeneration(id) && ((body.upserts ?? []).length || (body.deletes ?? []).length)) {
+      return jsonError(409, 'upstream', 'A reply is being written in this chat. Try again when it finishes.')
+    }
     const upserts = (body.upserts ?? []).map((u) => ({ message: validateMessage(u?.message), seq: Math.round(Number(u?.seq)) }))
     if (upserts.some((u) => !Number.isFinite(u.seq) || u.seq < 0)) throw new BadRequest('invalid seq')
     const deletes = (body.deletes ?? []).filter((d) => typeof d === 'string' && ID_RE.test(d))
@@ -360,6 +377,7 @@ chatRoutes.delete('/api/chats/:id', (c) => {
   const userId = c.get('user')!.id
   const conv = ownConversation(userId, c.req.param('id'))
   if (!conv) return jsonError(404, 'forbidden', 'Conversation not found')
+  activeGeneration(conv.id)?.abort.abort() // stop a reply being written in it
   const paths = db
     .select({ path: files.path })
     .from(files)

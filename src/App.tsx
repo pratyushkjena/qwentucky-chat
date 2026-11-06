@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ApiErrorInfo, Attachment, ChatMessage, Conversation, ConversationSummary, ServerConfig, Settings, ToolStep } from './types'
-import { ApiError, getServerConfig, streamChat, testConnection } from './lib/api'
-import type { ApiMessage } from './lib/attachments'
-import { MAX_TOOL_ROUNDS, executeTool, parseToolArgs, type ToolOptions } from './lib/tools'
-import { countContext, liveMessages, prepareRequest, summarisable, summarise, type ContextUsage } from './lib/context'
+import type { Attachment, ChatMessage, Conversation, ConversationSummary, ServerConfig, Settings } from './types'
+import { ApiError, getServerConfig, testConnection } from './lib/api'
+import { followGeneration, sendToolResult, startGeneration, stopGeneration, type StreamEnd, type StreamHandlers } from './lib/generation'
+import { executeTool, type ToolOptions } from './lib/tools'
+import { countContext, liveMessages, summarisable, summarise, type ContextUsage } from './lib/context'
 import { warmUpPython } from './lib/python'
 import {
   deleteConversation,
@@ -86,6 +86,27 @@ function useServerSync(conversations: Conversation[], loaded: boolean) {
         }
       : m
 
+  /** Changes since the server's last confirmed copy of `c`. */
+  const diff = useCallback((c: Conversation): SyncPayload => {
+    const prev = synced.current.get(c.id)
+    const payload: SyncPayload = { conversation: metaOf(c) }
+    if (!unloaded.current.has(c.id)) {
+      const before = new Map((prev?.messages ?? []).map((m, i) => [m.id, { m, i }]))
+      const upserts = c.messages.flatMap((m, seq) => {
+        const b = before.get(m.id)
+        return b && b.m === m && b.i === seq ? [] : [{ message: strip(m), seq }]
+      })
+      const keep = new Set(c.messages.map((m) => m.id))
+      const deletes = [...before.keys()].filter((id) => !keep.has(id))
+      if (upserts.length) payload.upserts = upserts
+      if (deletes.length) payload.deletes = deletes
+    }
+    return payload
+  }, [])
+
+  /** Conversations whose newest message the server is writing right now: it owns them until it's done. */
+  const paused = useRef(new Set<string>())
+
   const flush = useCallback(async () => {
     timer.current = null
     if (running.current) {
@@ -97,19 +118,8 @@ function useServerSync(conversations: Conversation[], loaded: boolean) {
     try {
       for (const c of latest.current) {
         const prev = synced.current.get(c.id)
-        if (prev === c) continue
-        const payload: SyncPayload = { conversation: metaOf(c) }
-        if (!unloaded.current.has(c.id)) {
-          const before = new Map((prev?.messages ?? []).map((m, i) => [m.id, { m, i }]))
-          const upserts = c.messages.flatMap((m, seq) => {
-            const b = before.get(m.id)
-            return b && b.m === m && b.i === seq ? [] : [{ message: strip(m), seq }]
-          })
-          const keep = new Set(c.messages.map((m) => m.id))
-          const deletes = [...before.keys()].filter((id) => !keep.has(id))
-          if (upserts.length) payload.upserts = upserts
-          if (deletes.length) payload.deletes = deletes
-        }
+        if (prev === c || paused.current.has(c.id)) continue
+        const payload = diff(c)
         try {
           await syncConversation(c.id, payload)
           remember(c, !unloaded.current.has(c.id))
@@ -127,7 +137,7 @@ function useServerSync(conversations: Conversation[], loaded: boolean) {
         timer.current = window.setTimeout(flush, 0)
       }
     }
-  }, [remember])
+  }, [remember, diff])
 
   useEffect(() => {
     if (loaded && timer.current === null) timer.current = window.setTimeout(flush, 600)
@@ -158,7 +168,21 @@ function useServerSync(conversations: Conversation[], loaded: boolean) {
 
   const isUnloaded = useCallback((id: string) => unloaded.current.has(id), [])
 
-  return useMemo(() => ({ remember, forget, isDirty, isUnloaded, synced, unsaved }), [remember, forget, isDirty, isUnloaded, unsaved])
+  /** Save `c` now (before asking the server to reply to it). Throws if the server refuses. */
+  const syncNow = useCallback(
+    async (c: Conversation) => {
+      await syncConversation(c.id, diff(c))
+      remember(c, true)
+    },
+    [diff, remember],
+  )
+  const pause = useCallback((id: string) => paused.current.add(id), [])
+  const resume = useCallback((id: string) => paused.current.delete(id), [])
+
+  return useMemo(
+    () => ({ remember, forget, isDirty, isUnloaded, synced, unsaved, syncNow, pause, resume }),
+    [remember, forget, isDirty, isUnloaded, unsaved, syncNow, pause, resume],
+  )
 }
 
 export default function App({ user, sessionToken, onUserChanged }: { user: CurrentUser; sessionToken?: string; onUserChanged: () => void }) {
@@ -261,13 +285,189 @@ export default function App({ user, sessionToken, onUserChanged }: { user: Curre
   const sorted = useMemo(() => [...conversations].sort((a, b) => b.updatedAt - a.updatedAt), [conversations])
   const active = conversations.find((c) => c.id === activeId) ?? null
   const model = (connection.status === 'ok' && connection.model) || server?.model || 'Qwen'
-  const streamingIds = useMemo(() => new Set(Object.keys(streaming)), [streaming])
+  const streamingIds = useMemo(
+    () => new Set([...Object.keys(streaming), ...conversations.filter((c) => c.generating).map((c) => c.id)]),
+    [streaming, conversations],
+  )
 
   const toolOpts = useMemo<ToolOptions>(() => ({ search: webSearch, python }), [webSearch, python])
 
   const updateConv = useCallback((id: string, fn: (c: Conversation) => Conversation) => {
     setConversations((cs) => cs.map((c) => (c.id === id ? fn(c) : c)))
   }, [])
+
+  const streamingRef = useRef(streaming)
+  streamingRef.current = streaming
+  const convsRef = useRef(conversations)
+  convsRef.current = conversations
+
+  /**
+   * Show a reply the server is writing: apply its stream to local state, run Python when asked, and reconnect
+   * after network drops. `start` begins a new reply; without it we attach to one already in progress.
+   */
+  const follow = useCallback(
+    async (convId: string, assistantId: string, start?: (h: StreamHandlers, signal: AbortSignal) => Promise<StreamEnd>) => {
+      if (controllers.current.has(convId)) return
+      sync.pause(convId)
+      const controller = new AbortController()
+      controllers.current.set(convId, controller)
+      setStreaming((s) => ({ ...s, [convId]: assistantId }))
+
+      let msg: ChatMessage | null = null
+      let raf = 0
+      const show = () => {
+        if (!msg) return
+        const m = { ...msg }
+        updateConv(convId, (c) => {
+          const i = c.messages.findIndex((x) => x.id === m.id)
+          return { ...c, messages: i >= 0 ? c.messages.map((x, j) => (j === i ? m : x)) : [...c.messages, m] }
+        })
+      }
+      // Batch token updates to one render per animation frame.
+      const schedule = () => {
+        if (!raf)
+          raf = requestAnimationFrame(() => {
+            raf = 0
+            show()
+          })
+      }
+      const handlers: StreamHandlers = {
+        snapshot: (m) => {
+          msg = { ...m }
+          schedule()
+        },
+        delta: (d) => {
+          if (!msg) return
+          if (d.r) msg.reasoning = (msg.reasoning ?? '') + d.r
+          if (d.c) msg.content += d.c
+          schedule()
+        },
+        patch: (p) => {
+          if (!msg) return
+          Object.assign(msg, p)
+          schedule()
+        },
+        python: (stepId, code) => {
+          // Python runs here (Pyodide); attached files come from this tab's copy of the chat.
+          const history = (convsRef.current.find((c) => c.id === convId)?.messages ?? []).filter((m) => m.id !== assistantId)
+          executeTool('run_python', { code }, { session: convId, history, signal: controller.signal })
+            .then((r) => sendToolResult(convId, stepId, r))
+            .catch(() => sendToolResult(convId, stepId, { ok: false, content: 'Stopped' }))
+        },
+        done: (m) => {
+          msg = { ...m }
+          cancelAnimationFrame(raf)
+          raf = 0
+          show()
+          if (m.error?.kind === 'down') setConnection({ status: 'error', message: m.error.message })
+          else if (!m.error) setConnection({ status: 'ok', model })
+        },
+      }
+
+      let end: StreamEnd = 'lost'
+      let failedToStart: ApiError | null = null
+      try {
+        end = start ? await start(handlers, controller.signal) : await followGeneration(convId, handlers, controller.signal)
+        // Network dropped mid-reply: the server keeps going, so reconnect and catch up.
+        for (let attempt = 0; end === 'lost' && attempt < 30 && !controller.signal.aborted; attempt++) {
+          await new Promise((r) => setTimeout(r, Math.min(1000 * 2 ** attempt, 10_000)))
+          end = await followGeneration(convId, handlers, controller.signal)
+        }
+      } catch (e) {
+        if (e instanceof ApiError) failedToStart = e
+        else if ((e as Error).name !== 'AbortError') console.error(e)
+      }
+      cancelAnimationFrame(raf)
+      controllers.current.delete(convId)
+      setStreaming((s) => {
+        const next = { ...s }
+        delete next[convId]
+        return next
+      })
+
+      if (failedToStart) {
+        // The server never started this reply: keep the error locally (it's saved like any other message).
+        if (failedToStart.kind === 'down' || failedToStart.kind === 'proxy') setConnection({ status: 'error', message: failedToStart.message })
+        msg = { id: assistantId, role: 'assistant', content: '', createdAt: Date.now(), error: failedToStart.toInfo() }
+        show()
+        sync.resume(convId)
+        return
+      }
+      if (controller.signal.aborted) {
+        sync.resume(convId)
+        return
+      }
+      // The server's copy is the source of truth for the finished reply.
+      try {
+        const full = await loadConversation(convId)
+        sync.remember(full, true)
+        setConversations((cs) => cs.map((c) => (c.id === convId ? full : c)))
+      } catch {
+        // offline: the next refresh picks it up
+      }
+      sync.resume(convId)
+    },
+    [sync, updateConv, model],
+  )
+
+  const runCompletion = useCallback(
+    async (
+      convId: string,
+      history: ChatMessage[],
+      systemPrompt: string,
+      summary: ConversationSummary | undefined,
+      useThinking: boolean,
+      opts: ToolOptions,
+    ) => {
+      const sampling = useThinking ? settings.thinkingOn : settings.thinkingOff
+      const assistantId = uid()
+      const base = convsRef.current.find((c) => c.id === convId)
+      const now = Date.now()
+      // Save the conversation up to the user's message, then ask the server to reply to it.
+      const conv: Conversation = base
+        ? { ...base, messages: history, systemPrompt, summary, updatedAt: now }
+        : { id: convId, title: autoTitle(history[0]?.content ?? ''), autoTitle: true, systemPrompt, summary, messages: history, createdAt: now, updatedAt: now }
+      const placeholder: ChatMessage = {
+        id: assistantId,
+        role: 'assistant',
+        content: '',
+        reasoning: '',
+        createdAt: now,
+        thinking: useThinking,
+        ...(opts.search ? { webSearch: true } : {}),
+        ...(opts.python ? { python: true } : {}),
+        ...(opts.search || opts.python ? { toolSteps: [] } : {}),
+      }
+      sync.pause(convId)
+      updateConv(convId, () => ({ ...conv, messages: [...history, placeholder] }))
+      try {
+        await sync.syncNow(conv)
+      } catch (e) {
+        sync.resume(convId)
+        const error = e instanceof ApiError ? e.toInfo() : { kind: 'proxy' as const, status: 0, message: (e as Error).message }
+        updateConv(convId, (c) => ({ ...c, messages: c.messages.map((m) => (m.id === assistantId ? { ...m, error } : m)) }))
+        return
+      }
+      sync.resume(convId) // follow() pauses it again for the reply
+      await follow(convId, assistantId, (h, signal) =>
+        startGeneration(
+          convId,
+          {
+            assistantId,
+            thinking: useThinking,
+            search: opts.search,
+            python: opts.python,
+            temperature: sampling.temperature,
+            topP: sampling.topP,
+            maxTokens: settings.maxTokens,
+          },
+          h,
+          signal,
+        ),
+      )
+    },
+    [settings, updateConv, sync, follow],
+  )
 
   // Fetch a conversation's messages the first time it's opened.
   useEffect(() => {
@@ -279,19 +479,17 @@ export default function App({ user, sessionToken, onUserChanged }: { user: Curre
         if (cancelled) return
         sync.remember(full, true)
         setConversations((cs) => cs.map((c) => (c.id === full.id ? full : c)))
+        const last = full.messages.at(-1)
+        if (full.generating && last?.role === 'assistant') follow(full.id, last.id)
       })
       .catch(console.error)
       .finally(() => !cancelled && setLoadingConv(null))
     return () => {
       cancelled = true
     }
-  }, [activeId, sync])
+  }, [activeId, sync, follow])
 
   // Pick up changes made on other devices: on focus and every 30 s.
-  const streamingRef = useRef(streaming)
-  streamingRef.current = streaming
-  const convsRef = useRef(conversations)
-  convsRef.current = conversations
   const refreshFromServer = useCallback(async () => {
     let rows: Conversation[]
     try {
@@ -331,10 +529,12 @@ export default function App({ user, sessionToken, onUserChanged }: { user: Curre
           if (streamingRef.current[id] || sync.isDirty(id)) return
           sync.remember(full, true)
           setConversations((cs) => cs.map((c) => (c.id === id ? full : c)))
+          const last = full.messages.at(-1)
+          if (full.generating && last?.role === 'assistant') follow(id, last.id)
         })
         .catch(() => {})
     }
-  }, [sync, activeId])
+  }, [sync, activeId, follow])
   useEffect(() => {
     if (!loaded) return
     const onFocus = () => refreshFromServer()
@@ -346,197 +546,6 @@ export default function App({ user, sessionToken, onUserChanged }: { user: Curre
     }
   }, [loaded, refreshFromServer])
 
-  const runCompletion = useCallback(
-    async (
-      convId: string,
-      history: ChatMessage[],
-      systemPrompt: string,
-      summary: ConversationSummary | undefined,
-      useThinking: boolean,
-      opts: ToolOptions,
-    ) => {
-      const useTools = opts.search || opts.python
-      const sampling = useThinking ? settings.thinkingOn : settings.thinkingOff
-      const assistant: ChatMessage = {
-        id: uid(),
-        role: 'assistant',
-        content: '',
-        reasoning: '',
-        createdAt: Date.now(),
-        thinking: useThinking,
-        ...(opts.search ? { webSearch: true } : {}),
-        ...(opts.python ? { python: true } : {}),
-        ...(useTools ? { toolSteps: [] } : {}),
-      }
-      updateConv(convId, (c) => ({ ...c, messages: [...history, assistant], updatedAt: Date.now() }))
-      const controller = new AbortController()
-      controllers.current.set(convId, controller)
-      setStreaming((s) => ({ ...s, [convId]: assistant.id }))
-
-      // Earlier turns send only `content` (never reasoning); summarised turns are replaced by the summary;
-      // images beyond the server's per-request limit are dropped.
-      const prepared = prepareRequest(history, systemPrompt, summary, opts)
-      const apiMessages: ApiMessage[] = prepared.messages
-
-      const patch = (p: Partial<ChatMessage>) =>
-        updateConv(convId, (c) => ({ ...c, messages: c.messages.map((m) => (m.id === assistant.id ? { ...m, ...p } : m)) }))
-
-      let reasoning = ''
-      let content = ''
-      const steps: ToolStep[] = []
-      let promptTokens: number | undefined
-      let completionTokens = 0
-      let gotUsage = false
-      let finishReason: string | undefined
-      let firstAt = 0
-      let firstContentAt = 0
-      let genMs = 0
-      let chunks = 0
-      let rounds = 0
-      let raf = 0
-      let error: ApiErrorInfo | undefined
-      let stopped = false
-      const t0 = performance.now()
-      // Batch token updates to one render per animation frame.
-      const schedule = () => {
-        if (!raf)
-          raf = requestAnimationFrame(() => {
-            raf = 0
-            patch({ reasoning, content })
-          })
-      }
-
-      try {
-        // Each round streams one model turn; if it asks for tools, run them and go again.
-        for (let round = 0; ; round++) {
-          rounds = round + 1
-          const calls: { id: string; name: string; args: string }[] = []
-          let roundContent = ''
-          let roundFinish: string | undefined
-          let roundFirst = 0
-          let roundLast = 0
-          let roundReasoningStarted = false
-          const stream = streamChat(
-            {
-              messages: apiMessages,
-              thinking: useThinking,
-              temperature: sampling.temperature,
-              topP: sampling.topP,
-              maxTokens: settings.maxTokens,
-              ...(prepared.tools
-                ? { tools: prepared.tools, toolChoice: round < MAX_TOOL_ROUNDS ? ('auto' as const) : ('none' as const) }
-                : {}),
-            },
-            controller.signal,
-          )
-          for await (const ev of stream) {
-            if (ev.type === 'reasoning' || ev.type === 'content' || ev.type === 'tool_call') {
-              const now = performance.now()
-              if (!firstAt) firstAt = now
-              if (!roundFirst) roundFirst = now
-              roundLast = now
-              chunks++
-            }
-            if (ev.type === 'reasoning') {
-              if (!roundReasoningStarted && round > 0 && reasoning) reasoning += '\n\n'
-              roundReasoningStarted = true
-              reasoning += ev.text
-              schedule()
-            } else if (ev.type === 'content') {
-              if (!firstContentAt) firstContentAt = performance.now()
-              content += ev.text
-              roundContent += ev.text
-              schedule()
-            } else if (ev.type === 'tool_call') {
-              const c = (calls[ev.index] ??= { id: '', name: '', args: '' })
-              if (ev.id) c.id = ev.id
-              if (ev.name) c.name += ev.name
-              if (ev.args) c.args += ev.args
-            } else if (ev.type === 'finish') roundFinish = ev.reason
-            else if (ev.type === 'usage') {
-              gotUsage = true
-              promptTokens = ev.usage.prompt_tokens
-              completionTokens += ev.usage.completion_tokens
-            } else if (ev.type === 'error') error = { kind: 'upstream', status: 0, message: ev.message }
-          }
-          if (roundFirst) genMs += roundLast - roundFirst
-
-          const toolCalls = calls.filter((c) => c.name)
-          if (roundFinish === 'tool_calls' && toolCalls.length && useTools && round < MAX_TOOL_ROUNDS && !error) {
-            toolCalls.forEach((c, i) => (c.id ||= `call_${round}_${i}`))
-            apiMessages.push({
-              role: 'assistant',
-              content: roundContent || null,
-              tool_calls: toolCalls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: c.args || '{}' } })),
-            })
-            if (content && !content.endsWith('\n\n')) content += '\n\n'
-            const roundSteps = toolCalls.map(
-              (c): ToolStep => ({ id: c.id, name: c.name, args: parseToolArgs(c.args), status: 'running' }),
-            )
-            steps.push(...roundSteps)
-            patch({ reasoning, content, toolSteps: [...steps] })
-            // Run this round's calls in parallel, then hand every result back to the model.
-            const results = await Promise.all(
-              roundSteps.map(async (step) => {
-                const r = await executeTool(step.name, step.args, { session: convId, history, signal: controller.signal })
-                Object.assign(step, { status: r.ok ? 'done' : 'error', data: r.data, error: r.ok ? undefined : r.content })
-                patch({ toolSteps: steps.map((s) => ({ ...s })) })
-                return r
-              }),
-            )
-            roundSteps.forEach((step, i) => apiMessages.push({ role: 'tool', tool_call_id: step.id, content: results[i].content }))
-            continue
-          }
-          finishReason = roundFinish
-          break
-        }
-        if (!finishReason && !error) {
-          error = { kind: 'interrupted', status: 0, message: 'The stream ended before the model finished.' }
-        }
-        setConnection({ status: 'ok', model })
-      } catch (e) {
-        if (controller.signal.aborted) stopped = true
-        else if (e instanceof ApiError) {
-          error = e.toInfo()
-          if (e.kind === 'down' || e.kind === 'proxy') setConnection({ status: 'error', message: e.message })
-        } else error = { kind: 'interrupted', status: 0, message: (e as Error).message || 'Network error' }
-      }
-      cancelAnimationFrame(raf)
-
-      const end = performance.now()
-      const tokens = gotUsage ? completionTokens : chunks || undefined
-      patch({
-        reasoning,
-        content: content.trimEnd(),
-        finishReason,
-        stopped,
-        error,
-        ...(useTools
-          ? { toolSteps: steps.map((s) => (s.status === 'running' ? { ...s, status: 'error' as const, error: 'Stopped' } : { ...s })) }
-          : {}),
-        stats:
-          firstAt || gotUsage
-            ? {
-                promptTokens,
-                completionTokens: tokens,
-                totalTokens: gotUsage && promptTokens != null ? promptTokens + completionTokens : undefined,
-                ttftMs: firstAt ? firstAt - t0 : undefined,
-                reasoningMs: reasoning ? (firstContentAt || end) - firstAt : undefined,
-                durationMs: end - t0,
-                tokensPerSec: tokens && tokens > 2 * rounds && genMs > 100 ? (tokens - rounds) / (genMs / 1000) : undefined,
-                estimated: !gotUsage && chunks > 0,
-              }
-            : undefined,
-      })
-      controllers.current.delete(convId)
-      setStreaming((s) => {
-        const next = { ...s }
-        delete next[convId]
-        return next
-      })
-    },
-    [settings, updateConv, model],
-  )
 
   const send = useCallback(
     (text: string, attachments: Attachment[]) => {
@@ -637,7 +646,7 @@ export default function App({ user, sessionToken, onUserChanged }: { user: Curre
   }, [active, updateConv])
 
   const stop = useCallback(() => {
-    if (activeId) controllers.current.get(activeId)?.abort()
+    if (activeId) stopGeneration(activeId)
   }, [activeId])
 
   const newChat = useCallback(() => {

@@ -7,9 +7,11 @@ import { serveStatic } from '@hono/node-server/serve-static'
 import { createApp } from './app.ts'
 import { config, modelEnv, ROOT } from './config.ts'
 import { runMigrations } from './db/index.ts'
+import { recoverInterruptedGenerations } from './generate.ts'
 import { ensureSearxng } from './searxng.ts'
 
 runMigrations()
+recoverInterruptedGenerations()
 
 const app = createApp()
 const dist = path.join(ROOT, 'dist')

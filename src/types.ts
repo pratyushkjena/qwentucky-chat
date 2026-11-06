@@ -120,6 +120,8 @@ export interface Conversation {
   summary?: ConversationSummary
   createdAt: number
   updatedAt: number
+  /** Set by the server while it is writing a reply in this conversation. */
+  generating?: boolean
 }
 
 export interface SamplingParams {

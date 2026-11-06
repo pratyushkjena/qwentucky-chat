@@ -7,6 +7,7 @@ import { createMiddleware } from 'hono/factory'
 import { auth, type Session, type SessionUser } from './auth.ts'
 import { config } from './config.ts'
 import { sqlite } from './db/index.ts'
+import { generateRoutes } from './generate.ts'
 import { jsonError, modelRoutes } from './model.ts'
 import { adminRoutes, inviteRoutes } from './routes/accounts.ts'
 import { chatRoutes } from './routes/chats.ts'
@@ -95,6 +96,7 @@ export function createApp() {
   app.use('/local/*', requireUser)
 
   app.route('/', chatRoutes)
+  app.route('/', generateRoutes)
   app.route('/', adminRoutes)
   app.route('/', modelRoutes)
 

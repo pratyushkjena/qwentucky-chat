@@ -1,33 +1,10 @@
 import type { ChatMessage, ConversationSummary } from '../types'
-import { buildApiMessages, CONTEXT_TOKENS, estimateTokens, sentImageIds, type ApiMessage } from './attachments'
+import { CONTEXT_TOKENS, estimateTokens, sentImageIds } from './attachments'
+import { liveMessages, prepareRequest } from './prompt'
 import { streamChat } from './api'
-import { toolDefinitions, toolInstructions, type ToolOptions } from './tools'
+import type { ToolOptions } from './prompt'
 
-/** Messages after the summary cut (or all of them). */
-export function liveMessages(history: ChatMessage[], summary?: ConversationSummary): ChatMessage[] {
-  const cut = summary ? history.findIndex((m) => m.id === summary.upToId) : -1
-  return cut >= 0 ? history.slice(cut + 1) : history
-}
-
-/** Build exactly what is sent to the model: system prompt (+ summary + tool instructions), live messages, tools. */
-export function prepareRequest(
-  history: ChatMessage[],
-  systemPrompt: string,
-  summary: ConversationSummary | undefined,
-  opts: ToolOptions,
-): { messages: ApiMessage[]; tools?: unknown[] } {
-  const live = liveMessages(history, summary)
-  const summarised = live.length < history.length
-  const system = [
-    systemPrompt.trim(),
-    summarised ? `Summary of the earlier part of this conversation (those messages are no longer shown to you):\n${summary!.text}` : '',
-    toolInstructions(opts, history),
-  ]
-    .filter(Boolean)
-    .join('\n\n')
-  const tools = toolDefinitions(opts)
-  return { messages: buildApiMessages(live, system), tools: tools.length ? tools : undefined }
-}
+export { liveMessages, prepareRequest }
 
 /** Qwen3-VL: one token per 32×32 pixel block (16px patches merged 2×2), plus start/end markers. */
 const imageTokens = (w: number, h: number) => Math.ceil(w / 32) * Math.ceil(h / 32) + 2

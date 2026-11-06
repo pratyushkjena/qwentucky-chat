@@ -1,8 +1,9 @@
-import type { Attachment, ChatMessage, DocumentAttachment, ImageAttachment } from '../types'
+import type { Attachment, DocumentAttachment, ImageAttachment } from '../types'
 import { uid } from './util'
 
-/** vLLM is started with --limit-mm-per-prompt image=4: at most 4 images in the whole request, history included. */
-export const MAX_IMAGES_PER_REQUEST = 4
+export { MAX_IMAGES_PER_REQUEST, buildApiMessages, sentImageIds } from './prompt'
+export type { ApiMessage, ContentPart, ToolCallSpec } from './prompt'
+
 export const CONTEXT_TOKENS = 131_072
 const MAX_IMAGE_SIDE = 2048
 const MAX_PASSTHROUGH_BYTES = 3 * 1024 * 1024
@@ -166,68 +167,4 @@ export async function fileToAttachment(file: File): Promise<Attachment> {
   const e = ext(file.name)
   const hint = e === 'doc' ? ' Save it as .docx first.' : ['xlsx', 'xls', 'pptx', 'ppt'].includes(e) ? ' Export it as PDF or CSV first.' : ''
   throw new Error(`"${file.name}": unsupported file type.${hint}`)
-}
-
-/**
- * Ids of images that still fit in the request: the newest MAX_IMAGES_PER_REQUEST across the conversation.
- * Older images are replaced by a short text note when the history is sent.
- */
-export function sentImageIds(messages: ChatMessage[]): Set<string> {
-  const ids = new Set<string>()
-  for (let i = messages.length - 1; i >= 0 && ids.size < MAX_IMAGES_PER_REQUEST; i--) {
-    const imgs = (messages[i].attachments ?? []).filter((a) => a.kind === 'image')
-    for (let j = imgs.length - 1; j >= 0 && ids.size < MAX_IMAGES_PER_REQUEST; j--) ids.add(imgs[j].id)
-  }
-  return ids
-}
-
-export type ContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }
-export interface ToolCallSpec {
-  id: string
-  type: 'function'
-  function: { name: string; arguments: string }
-}
-export type ApiMessage =
-  | { role: 'system' | 'user'; content: string | ContentPart[] }
-  | { role: 'assistant'; content: string | null; tool_calls?: ToolCallSpec[] }
-  | { role: 'tool'; tool_call_id: string; content: string }
-
-function documentBlock(d: DocumentAttachment): string {
-  const meta = [`name="${d.name.replace(/"/g, "'")}"`, d.pages ? `pages="${d.pages}"` : '', d.truncated ? 'truncated="true"' : '']
-  return `<document ${meta.filter(Boolean).join(' ')}>\n${d.text}\n</document>`
-}
-
-/** Build the request messages. Earlier assistant turns send only `content`, never reasoning. */
-export function buildApiMessages(history: ChatMessage[], systemPrompt: string): ApiMessage[] {
-  const keep = sentImageIds(history)
-  const out: ApiMessage[] = systemPrompt.trim() ? [{ role: 'system', content: systemPrompt }] : []
-  for (const m of history) {
-    if (m.role === 'assistant') {
-      if (m.content.trim()) out.push({ role: 'assistant', content: m.content })
-      continue
-    }
-    const atts = m.attachments ?? []
-    const docs = atts.filter((a): a is DocumentAttachment => a.kind === 'document')
-    const images = atts.filter((a): a is ImageAttachment => a.kind === 'image')
-    const dropped = images.filter((a) => !keep.has(a.id))
-    const textParts = [
-      ...docs.map(documentBlock),
-      ...dropped.map((a) => `[Image "${a.name}" was attached here earlier but is no longer included.]`),
-      m.content,
-    ].filter((t) => t.trim())
-    const text = textParts.join('\n\n')
-    const sent = images.filter((a) => keep.has(a.id))
-    if (!sent.length) {
-      out.push({ role: 'user', content: text })
-      continue
-    }
-    out.push({
-      role: 'user',
-      content: [
-        ...sent.map((a): ContentPart => ({ type: 'image_url', image_url: { url: a.dataUrl } })),
-        ...(text ? [{ type: 'text' as const, text }] : []),
-      ],
-    })
-  }
-  return out
 }
