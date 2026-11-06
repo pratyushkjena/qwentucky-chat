@@ -265,12 +265,12 @@ and force-stop their generation, with each action in the audit log.
 - `deploy.sh`: `git pull`, `npm ci`, `npm run build`, run migrations, restart the service, then check `/healthz`.
 - Logs go to journald or pm2, with log rotation.
 
-**If we want Docker later:** an admin on `cvitrk` runs `sudo usermod -aG docker pratyush.jena`, then you log out and
-back in. Note that the docker group is effectively root on that machine, so on a shared institute server **ask the
-system admin first**. Containers would mainly help with sandboxed server-side Python.
+**Docker (optional):** we administer `cvitrk`, so run `sudo usermod -aG docker pratyush.jena` and log out and back
+in. Docker group membership is effectively root, so only add trusted accounts. Containers mainly help with sandboxed
+server-side Python (Phase 5).
 
-**Before going live on a shared or institute machine:** confirm that hosting a service reachable from the internet
-is allowed, and that the GPU's use for a team service is OK.
+**Before going live:** check that the network `cvitrk` sits on allows an outbound Cloudflare tunnel and a public
+service (some institute networks have rules about this).
 
 ### 3.2 Domain and access
 
@@ -438,8 +438,8 @@ share-sheet integration.
 ## Open questions
 
 1. **Domain name:** which one, and who owns or pays for it?
-2. **The GPU server:** who administers `cvitrk`? Can we get `loginctl enable-linger` (or Docker group access), and
-   is a public service allowed there?
+2. ~~**The GPU server:** who administers `cvitrk`?~~ **Answered:** we do. Next: add the deploy user to the `docker`
+   group and run `loginctl enable-linger` (see [3.1](#31-server-setup-no-root-needed)).
 3. **Privacy:** can admins read users' chats? (Recommendation: no, only usage numbers.)
 4. **Retention:** keep chats forever, or auto-delete after N months?
 5. **Server-side Python:** is it worth a sandbox, or is browser Python enough?
