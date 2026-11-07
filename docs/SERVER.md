@@ -1,0 +1,105 @@
+# Running qt-chat for a team
+
+How qt-chat is hosted on the GPU server, how to add people, and how to look after it.
+
+## How it fits together
+
+```
+ Browser / phone / VS Code
+          │  https://<public domain>
+          ▼
+ ngrok tunnel (outbound only) ──▶ nginx router 127.0.0.1:8091 ──▶ qt-chat server 127.0.0.1:8787
+                                    sets X-Client-IP                ├─ the app (dist/)
+                                                                    ├─ /api/*  accounts, chats, generation
+                                                                    ├─ /v1/*   OpenAI-compatible API (personal keys)
+                                                                    ├─ SQLite  data/qt-chat.db + data/files/
+                                                                    ├─▶ model server 127.0.0.1:8000 (never public)
+                                                                    └─▶ SearXNG 127.0.0.1:8888 (web search)
+```
+
+Only qt-chat is reachable from outside. The model server's key stays in `.env` on the server.
+
+## Adding people
+
+Accounts are **invite-only**; there is no public sign-up.
+
+1. Sign in as an admin and open **your name (bottom left) → Account → Admin**.
+2. Under **Invite someone**, optionally type their email (the invite then only works for that address) and pick
+   **Member** or **Admin**. Click **Create link**.
+3. Copy the link and send it to them privately. It works **once** and expires after **7 days**.
+4. They open it, enter their name and a password (10+ characters), and are signed in.
+
+Pending invites are listed under the form; **Revoke** cancels one.
+
+**Under People** an admin can:
+
+- **Reset link**: makes a one-time password-reset link (valid 24 h) to send to someone who forgot their password.
+  Using it signs them out everywhere.
+- **Make admin / Make member**: change their role.
+- **Disable / Enable**: a disabled account is signed out everywhere and can't sign in or use its API keys. Their chats
+  are kept.
+
+If every admin is locked out, create a new admin on the server:
+
+```bash
+cd qwentucky-chat && npm run create-admin -- --email you@example.com --name "Your Name"
+```
+
+## What each person gets
+
+- Chats saved on the server, the same on every device. Nobody (admins included) can see anyone else's chats in the app.
+- Replies are written by the server: closing the tab doesn't stop them, any device can watch or **Stop** them.
+- **Account → Devices**: where they're signed in, with sign-out per device.
+- **Account → API keys**: personal keys for VS Code / scripts, with the base URL `https://<public domain>/v1`
+  and their last 30 days of usage.
+- **Account → Import**: uploads chats left in their browser from before accounts existed, or JSON exports.
+
+## Security
+
+- Passwords are hashed by Better Auth; sessions are httpOnly, Secure, SameSite cookies (30 days).
+- Sign-in limits: 10 attempts per minute per IP, and 10 failures on one account lock it for 15 minutes.
+- Writes must come from the app's own origin as JSON (CSRF protection).
+- Invite tokens and API keys are stored only as SHA-256 hashes; keys are shown once.
+- `/v1` exposes only `models`, `chat/completions` and `completions`. Nothing else on the model server is reachable.
+- Admin actions (invites, roles, disable, reset links, key creation) go to the `audit_log` table.
+
+## Operating it
+
+The pieces (all as your user, no root):
+
+| Piece | Start command | Log |
+| --- | --- | --- |
+| Model | `serve.sh` | `server.log` |
+| qt-chat | `npm start` in `qwentucky-chat/` (or `chat.sh`, which restarts it if it exits) | `chat.log` |
+| Router | `nginx -e router/logs/error.log -p router -c router/nginx.conf` | `router/logs/` |
+| Tunnel | `ngrok http 127.0.0.1:8091` | `router/ngrok.log` |
+
+**Recommended:** install them as systemd user services so they restart on crashes and come back after a reboot:
+
+```bash
+bash /data3/pratyush.jena/misc/chat/deploy/install-services.sh
+systemctl --user status 'qt-*'          # check
+journalctl --user -u qt-chat -f         # follow the app's log
+```
+
+That also installs a **nightly backup** at 03:30 (`npm run backup`): a consistent copy of the database plus the
+uploaded files in `data/backups/<time>/`, keeping the last 14. To restore: stop qt-chat, copy `qt-chat.db` over
+`data/qt-chat.db`, extract `files.tar.gz` into `data/`, start it again.
+
+**Updating the app:** `git pull && npm install && npm run build`, then restart qt-chat
+(`systemctl --user restart qt-chat`, or kill the node process if you use `chat.sh`). Database migrations run on start.
+Replies being written during a restart are marked as interrupted.
+
+## The public address
+
+The free ngrok plan gives one fixed random domain (currently `stole-napped-railway.ngrok-free.dev`). Free accounts
+can't choose the name: asking for `qwentucky-chat.ngrok-free.app` fails with "Only paid plans may create endpoints
+with custom subdomains". Options for a nicer address:
+
+- **ngrok paid plan:** reserve `qwentucky-chat.ngrok.app`, or bring your own domain. Change the tunnel command to
+  `ngrok http 127.0.0.1:8091 --url https://qwentucky-chat.ngrok.app`.
+- **Your own domain + Cloudflare Tunnel (free):** needs outbound TCP port 7844 to Cloudflare, which the campus
+  firewall currently blocks. Ask the network admins to open it.
+
+After changing the address, set `PUBLIC_URL` in `qwentucky-chat/.env` to it and restart qt-chat (sign-in cookies and
+invite links use it). Existing sessions on the old address end, so people sign in again.

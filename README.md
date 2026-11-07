@@ -2,10 +2,13 @@
 
 **Your own private ChatGPT-style app for a self-hosted AI model.**
 
-qt-chat is a chat app that runs on your own computer and talks to an AI model on a server you control (it is built
-for Qwen, currently `qwen3.8-27b-obliterated`, served with vLLM). It can think out loud, read your images and
-documents, search the web, run Python, and plug into VS Code. Your chats are saved in your browser, and the server's
-API key stays in a file on your computer and never reaches the web page.
+qt-chat is a team chat app for an AI model you host yourself (built for Qwen, served with llama.cpp or vLLM). It
+runs as one server next to the model: people sign in with invite-only accounts, their chats are saved on the server and
+follow them across devices, and replies keep generating even if they close the tab. It can think out loud, read
+images and documents, search the web, run Python, and plug into VS Code with personal API keys. The model server's
+key never leaves the server.
+
+> **Running it for a team?** See [docs/SERVER.md](docs/SERVER.md): hosting, adding people, API keys, backups.
 
 - 💬 Streaming chat with a **Stop** button
 - 🧠 **Thinking** mode: watch the model reason before it answers
@@ -56,58 +59,51 @@ To check your Node version, run `node -v` in Terminal. It should print `v22.6.0`
 
 ### First time
 
-1. **Get the code.** Copy the `qt-chat` folder to your computer (from a zip or a git clone), then open Terminal
-   inside it:
+1. **Get the code and install the building blocks** (a minute or two):
 
    ```bash
-   cd ~/Desktop/Bgen/qt-chat     # wherever you put the folder
-   ```
-
-2. **Install the building blocks.** This takes a minute or two:
-
-   ```bash
+   git clone https://github.com/pratyushkjena/qwentucky-chat.git && cd qwentucky-chat
    npm install
    ```
 
-3. **Add your server details.** Copy the example settings file:
+2. **Settings.** Copy the example file and fill it in:
 
    ```bash
    cp .env.example .env
    ```
 
-   Then open `.env` in any text editor (`open -e .env` on a Mac) and fill in the two lines:
-
-   ```ini
-   QWEN_BASE_URL=https://your-server-address/v1
-   QWEN_API_KEY=your-api-key
-   ```
-
    | Setting | What it is |
    | --- | --- |
-   | `QWEN_BASE_URL` | The server address. It **ends in `/v1`**, e.g. `https://xxxx.trycloudflare.com/v1` |
-   | `QWEN_API_KEY` | The server's password. If the server has none, write any word, e.g. `none` (it can't be empty). |
-   | `QWEN_MODEL` | *Optional.* Which model to use. Leave it out and the app picks the server's model automatically. |
-   | `SEARXNG_URL` | *Optional.* Only if you run your own search engine somewhere else (default `http://127.0.0.1:8888`). |
+   | `MODEL_BASE_URL` | The model server, **ending in `/v1`**, e.g. `http://127.0.0.1:8000/v1` |
+   | `MODEL_API_KEY` | The model server's key. If it has none, write any word, e.g. `none`. |
+   | `SESSION_SECRET` | A long random string that signs sign-in cookies: `openssl rand -hex 32` |
+   | `PUBLIC_URL` | The address people open, e.g. `https://chat.example.com` (for local use, `http://127.0.0.1:8787`) |
+   | `DATABASE_PATH` | *Optional.* Where chats are stored (default `data/qt-chat.db`). |
+   | `MODEL_NAME` | *Optional.* Which model to use. Leave it out and qt-chat uses whatever the server serves. |
 
-4. **Start it:**
+   The old names `QWEN_BASE_URL`, `QWEN_API_KEY` and `QWEN_MODEL` still work.
+
+3. **Create your admin account** (prints a password; change it under Account after signing in):
 
    ```bash
-   npm run dev
+   npm run create-admin -- --email you@example.com --name "Your Name"
    ```
 
-   Your browser opens **http://localhost:5173** (the same as `http://127.0.0.1:5173`). That's qt-chat.
+4. **Build and start:**
 
-5. **Check the connection.** Click **Settings** (bottom of the sidebar), then **Test connection**. A green result
-   with the model name means you're ready.
+   ```bash
+   npm run build
+   npm start
+   ```
 
-### Every time after that
+   Open `PUBLIC_URL` (by default **http://127.0.0.1:8787**) and sign in. Invite other people from
+   **your name → Account → Admin**.
 
-```bash
-cd ~/Desktop/Bgen/qt-chat
-npm run dev
-```
+### Developing
 
-Keep that Terminal window open while you use the app. Closing it, or pressing <kbd>Ctrl+C</kbd>, stops qt-chat.
+`npm run dev` runs the API server (port 8787, restarts on changes) and Vite (port 5173, hot reload) together. Open
+**http://127.0.0.1:5173**, and add `TRUSTED_ORIGINS=http://127.0.0.1:5173` to `.env` so sign-in works from there.
+After changing `server/db/schema.ts`, run `npm run db:generate` to write a migration; it's applied on the next start.
 
 ---
 
