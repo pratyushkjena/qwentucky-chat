@@ -8,14 +8,18 @@ import { auth, type Session, type SessionUser } from './auth.ts'
 import { config } from './config.ts'
 import { sqlite } from './db/index.ts'
 import { generateRoutes } from './generate.ts'
+import { signInLockout } from './lockout.ts'
 import { jsonError, modelRoutes } from './model.ts'
 import { adminRoutes, inviteRoutes } from './routes/accounts.ts'
+import { apiKeyRoutes, v1Routes } from './routes/apikeys.ts'
 import { chatRoutes } from './routes/chats.ts'
 
 export type AppEnv = {
   Variables: {
     user: SessionUser | null
     session: Session['session'] | null
+    /** Owner of the API key on /v1 requests. */
+    apiUserId?: string
   }
 }
 
@@ -54,6 +58,7 @@ export function createApp() {
 
   // Uploads (images inline as base64) can be large; everything else is small.
   app.use('/api/*', bodyLimit({ maxSize: 64 * 1024 * 1024, onError: () => jsonError(413, 'upstream', 'Request too large') }))
+  app.use('/v1/*', bodyLimit({ maxSize: 64 * 1024 * 1024, onError: () => jsonError(413, 'upstream', 'Request too large') }))
   app.use('/local/*', bodyLimit({ maxSize: 2 * 1024 * 1024, onError: () => jsonError(413, 'upstream', 'Request too large') }))
 
   // CSRF: Better Auth checks its own routes; ours require same-origin + JSON for anything that writes.
@@ -69,6 +74,7 @@ export function createApp() {
     await next()
   })
 
+  app.use('/api/auth/sign-in/email', signInLockout)
   app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw))
 
   // Load the session (if any) for our own routes.
@@ -83,6 +89,7 @@ export function createApp() {
   })
 
   app.route('/', inviteRoutes)
+  app.route('/', v1Routes) // API-key auth, no cookies
 
   // Everything below needs a signed-in, enabled account (invite pages excepted).
   const requireUser = createMiddleware<AppEnv>(async (c, next) => {
@@ -97,6 +104,7 @@ export function createApp() {
 
   app.route('/', chatRoutes)
   app.route('/', generateRoutes)
+  app.route('/', apiKeyRoutes)
   app.route('/', adminRoutes)
   app.route('/', modelRoutes)
 

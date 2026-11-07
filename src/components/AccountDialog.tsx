@@ -8,7 +8,7 @@ import { uid } from '../lib/util'
 import { inputCls } from './AuthPages'
 import { XIcon } from './icons'
 
-type Tab = 'profile' | 'devices' | 'import' | 'admin'
+type Tab = 'profile' | 'devices' | 'keys' | 'import' | 'admin'
 
 const btn = 'rounded-lg border border-line bg-surface-2 px-3 py-1.5 text-sm hover:bg-surface-3 disabled:opacity-60'
 const primary = 'rounded-lg bg-accent-strong px-3 py-1.5 text-sm font-medium text-accent-fg hover:bg-accent disabled:bg-surface-2 disabled:text-faint'
@@ -276,6 +276,121 @@ function ImportTab({ onImported }: { onImported: () => void }) {
   )
 }
 
+// ----- API keys -----
+
+interface KeyRow {
+  id: string
+  name: string
+  prefix: string
+  createdAt: number
+  lastUsedAt: number | null
+}
+interface Usage {
+  days: number
+  total: { requests: number; promptTokens: number; completionTokens: number }
+  bySource: Record<string, { requests: number; promptTokens: number; completionTokens: number }>
+}
+
+function KeysTab() {
+  const [keys, setKeys] = useState<KeyRow[]>([])
+  const [usage, setUsage] = useState<Usage | null>(null)
+  const [name, setName] = useState('')
+  const [created, setCreated] = useState<{ name: string; key: string } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const baseUrl = `${window.location.origin}/v1`
+
+  const load = useCallback(async () => {
+    try {
+      const [k, u] = await Promise.all([api<KeyRow[]>('/api/me/keys'), api<Usage>('/api/me/usage')])
+      setKeys(k)
+      setUsage(u)
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }, [])
+  useEffect(() => {
+    load()
+  }, [load])
+
+  const create = async (e: FormEvent) => {
+    e.preventDefault()
+    setError(null)
+    try {
+      const r = await api<{ name: string; key: string }>('/api/me/keys', { body: { name: name.trim() || 'API key' } })
+      setCreated(r)
+      setName('')
+      load()
+    } catch (err) {
+      setError((err as Error).message)
+    }
+  }
+  const fmt = (n: number) => n.toLocaleString('en-US')
+
+  return (
+    <div className="space-y-7">
+      <Section title="Use the model from other apps">
+        <p className="text-sm text-muted">
+          Any OpenAI-compatible client works (VS Code extensions like Continue, scripts, the OpenAI SDKs). Use this base URL with a personal key:
+        </p>
+        <input className={`${inputCls} font-mono text-xs`} value={baseUrl} readOnly onFocus={(e) => e.target.select()} />
+      </Section>
+      <Section title="Your keys">
+        {error && <p className="text-sm text-danger">{error}</p>}
+        <form onSubmit={create} className="flex gap-2">
+          <input className={inputCls} placeholder="Name, e.g. VS Code on my laptop" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} />
+          <button className={primary}>Create key</button>
+        </form>
+        {created && <CopyLink label={`New key "${created.name}". Copy it now: it won't be shown again.`} url={created.key} note="Keep it secret. Anyone with it can use the model as you." />}
+        {keys.length > 0 && (
+          <ul className="divide-y divide-line rounded-xl border border-line text-sm">
+            {keys.map((k) => (
+              <li key={k.id} className="flex items-center gap-3 px-3 py-2.5">
+                <div className="min-w-0 flex-1">
+                  {k.name} <span className="font-mono text-xs text-faint">{k.prefix}…</span>
+                  <div className="text-xs text-faint">
+                    Created {fmtDate(k.createdAt)} · {k.lastUsedAt ? `last used ${fmtDate(k.lastUsedAt)}` : 'never used'}
+                  </div>
+                </div>
+                <button
+                  className={btn}
+                  onClick={async () => {
+                    if (!confirm(`Revoke "${k.name}"? Apps using it will stop working.`)) return
+                    await api(`/api/me/keys/${k.id}`, { method: 'DELETE' }).catch((e) => setError((e as Error).message))
+                    load()
+                  }}
+                >
+                  Revoke
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+      {usage && (
+        <Section title={`Your usage (last ${usage.days} days)`}>
+          <div className="grid grid-cols-3 gap-2 text-sm">
+            {(
+              [
+                ['Requests', usage.total.requests],
+                ['Prompt tokens', usage.total.promptTokens],
+                ['Output tokens', usage.total.completionTokens],
+              ] as const
+            ).map(([label, n]) => (
+              <div key={label} className="rounded-xl border border-line bg-surface/60 p-3">
+                <div className="text-xs text-faint">{label}</div>
+                <div className="mt-0.5 text-lg font-semibold tabular-nums">{fmt(n)}</div>
+              </div>
+            ))}
+          </div>
+          <p className="text-xs text-faint">
+            Chat: {fmt(usage.bySource.chat?.requests ?? 0)} replies · API: {fmt(usage.bySource.api?.requests ?? 0)} requests
+          </p>
+        </Section>
+      )}
+    </div>
+  )
+}
+
 // ----- Admin -----
 
 interface InviteRow {
@@ -295,7 +410,7 @@ interface UserRow {
   createdAt: number
 }
 
-function CopyLink({ label, url }: { label: string; url: string }) {
+function CopyLink({ label, url, note = 'Send it privately. It works once.' }: { label: string; url: string; note?: string }) {
   const [copied, setCopied] = useState(false)
   return (
     <div className="space-y-1.5 rounded-xl border border-accent/40 bg-surface/60 p-3">
@@ -312,7 +427,7 @@ function CopyLink({ label, url }: { label: string; url: string }) {
           {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
-      <p className="text-xs text-faint">Send it privately. It works once.</p>
+      <p className="text-xs text-faint">{note}</p>
     </div>
   )
 }
@@ -469,6 +584,7 @@ export function AccountDialog({
   const tabs: [Tab, string][] = [
     ['profile', 'Profile'],
     ['devices', 'Devices'],
+    ['keys', 'API keys'],
     ['import', 'Import'],
     ...(user.role === 'admin' ? ([['admin', 'Admin']] as [Tab, string][]) : []),
   ]
@@ -503,6 +619,7 @@ export function AccountDialog({
         <div className="overflow-y-auto px-5 py-5">
           {tab === 'profile' && <ProfileTab user={user} onRenamed={onRenamed} />}
           {tab === 'devices' && <DevicesTab currentToken={sessionToken} />}
+          {tab === 'keys' && <KeysTab />}
           {tab === 'import' && <ImportTab onImported={onImported} />}
           {tab === 'admin' && user.role === 'admin' && <AdminTab me={user} />}
         </div>
