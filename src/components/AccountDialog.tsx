@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import type { Conversation, CurrentUser } from '../types'
-import { api, authClient, authErrorMessage, signOut } from '../lib/auth'
+import { api, authClient, authErrorMessage, passkeysSupported, signOut } from '../lib/auth'
 import { clearLegacyConversations, loadLegacyConversations, parseExport, uploadConversation } from '../lib/store'
 import { uid } from '../lib/util'
 import { inputCls } from './AuthPages'
@@ -25,6 +25,76 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 const Msg = ({ m }: { m: { ok: boolean; text: string } | null }) =>
   m ? <p className={`text-sm ${m.ok ? 'text-success' : 'text-danger'}`}>{m.text}</p> : null
+
+// ----- Passkeys -----
+
+interface PasskeyRow {
+  id: string
+  name?: string | null
+  createdAt?: string | Date | null
+  deviceType?: string
+}
+
+function PasskeysSection() {
+  const [rows, setRows] = useState<PasskeyRow[] | null>(null)
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const supported = passkeysSupported()
+
+  const load = useCallback(async () => {
+    const { data } = await authClient.passkey.listUserPasskeys()
+    setRows((data as PasskeyRow[] | null) ?? [])
+  }, [])
+  useEffect(() => {
+    load()
+  }, [load])
+
+  const add = async () => {
+    setMsg(null)
+    const ua = navigator.userAgent
+    const device = /iPhone|iPad/.test(ua) ? 'iPhone/iPad' : /Android/.test(ua) ? 'Android' : /Mac/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : 'This device'
+    const res = await authClient.passkey.addPasskey({ name: device })
+    if (res?.error) {
+      if (!/cancel|abort|not allowed/i.test(res.error.message ?? '')) setMsg({ ok: false, text: authErrorMessage(res.error, 'Could not add the passkey') })
+    } else setMsg({ ok: true, text: 'Passkey added. You can now sign in with it.' })
+    load()
+  }
+
+  return (
+    <Section title="Passkeys">
+      <p className="text-sm text-muted">Sign in with Face ID, Touch ID, Windows Hello or a security key instead of your password.</p>
+      {rows && rows.length > 0 && (
+        <ul className="divide-y divide-line rounded-xl border border-line text-sm">
+          {rows.map((p) => (
+            <li key={p.id} className="flex items-center gap-3 px-3 py-2">
+              <div className="min-w-0 flex-1">
+                {p.name || 'Passkey'}
+                {p.createdAt && <div className="text-xs text-faint">Added {fmtDate(p.createdAt)}</div>}
+              </div>
+              <button
+                className={btn}
+                onClick={async () => {
+                  if (!confirm(`Remove the passkey "${p.name || 'Passkey'}"?`)) return
+                  await authClient.passkey.deletePasskey({ id: p.id })
+                  load()
+                }}
+              >
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {supported ? (
+        <button className={btn} onClick={add}>
+          Add a passkey on this device
+        </button>
+      ) : (
+        <p className="text-xs text-faint">This browser can't use passkeys here.</p>
+      )}
+      <Msg m={msg} />
+    </Section>
+  )
+}
 
 // ----- Profile + password -----
 
@@ -84,6 +154,7 @@ function ProfileTab({ user, onRenamed }: { user: CurrentUser; onRenamed: () => v
           </button>
         </form>
       </Section>
+      <PasskeysSection />
       <Section title="Sign out">
         <button className={btn} onClick={() => signOut()}>
           Sign out of this device

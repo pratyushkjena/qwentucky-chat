@@ -1,7 +1,7 @@
 // Database schema (SQLite via Drizzle). Change it here, then `npm run db:generate` to write a migration.
 //
-// The first four tables are Better Auth's (user/session/account/verification, plus the admin plugin's
-// role/banned columns). Their names and columns must match what Better Auth expects.
+// The first tables are Better Auth's (user/session/account/verification, the admin plugin's role/banned
+// columns, and the passkey plugin's passkey table). Their names and columns must match what Better Auth expects.
 
 import { sql } from 'drizzle-orm'
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
@@ -78,6 +78,27 @@ export const verification = sqliteTable(
     updatedAt: ts('updated_at').notNull().default(now),
   },
   (t) => [index('verification_identifier_idx').on(t.identifier)],
+)
+
+/** WebAuthn credentials (Face ID / Touch ID / Windows Hello / security keys), from Better Auth's passkey plugin. */
+export const passkey = sqliteTable(
+  'passkey',
+  {
+    id: text('id').primaryKey(),
+    name: text('name'),
+    publicKey: text('public_key').notNull(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    credentialID: text('credential_id').notNull(),
+    counter: integer('counter').notNull(),
+    deviceType: text('device_type').notNull(),
+    backedUp: integer('backed_up', { mode: 'boolean' }).notNull(),
+    transports: text('transports'),
+    createdAt: ts('created_at').default(now),
+    aaguid: text('aaguid'),
+  },
+  (t) => [index('passkey_user_idx').on(t.userId), uniqueIndex('passkey_credential_idx').on(t.credentialID)],
 )
 
 // ----- qt-chat -----

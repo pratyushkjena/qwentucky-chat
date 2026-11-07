@@ -148,11 +148,12 @@ Key changes from today:
 
 *Goal: qt-chat works with logins, and chats follow you across devices. Built and tested on the Mac first.*
 
-> **Status (2026-11-07): done and live on the GPU server, except passkeys.** Built directly on the server (`phase-1`
+> **Status (2026-11-07): done and live on the GPU server.** Built directly on the server (`phase-1`
 > branch). Differences from the plan below: the public address is an ngrok tunnel (the campus firewall blocks
 > Cloudflare's port 7844); summarise and the context meter still go through the model passthrough from the browser;
 > the model's own key is accepted on `/v1` as a legacy admin key. Hosting guide: [docs/SERVER.md](docs/SERVER.md).
-> Remaining: passkeys, session list device names are basic, email-based password reset (needs SMTP).
+> Not done: email-based password reset (needs SMTP); auto-start services are written (`deploy/`) but need
+> installing by hand.
 
 ### 1.1 Standalone server
 

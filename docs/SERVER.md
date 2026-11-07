@@ -49,6 +49,8 @@ cd qwentucky-chat && npm run create-admin -- --email you@example.com --name "You
 
 - Chats saved on the server, the same on every device. Nobody (admins included) can see anyone else's chats in the app.
 - Replies are written by the server: closing the tab doesn't stop them, any device can watch or **Stop** them.
+- **Account → Profile → Passkeys**: sign in with Face ID / Touch ID / Windows Hello instead of a password.
+  Passkeys are tied to the public domain, so if the address changes, people add them again.
 - **Account → Devices**: where they're signed in, with sign-out per device.
 - **Account → API keys**: personal keys for VS Code / scripts, with the base URL `https://<public domain>/v1`
   and their last 30 days of usage.

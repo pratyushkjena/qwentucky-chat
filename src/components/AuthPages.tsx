@@ -1,7 +1,7 @@
 // Pages shown without a session: sign in, accept an invite, reset a password.
 
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import { api, authClient, authErrorMessage } from '../lib/auth'
+import { api, authClient, authErrorMessage, passkeysSupported } from '../lib/auth'
 
 export const inputCls =
   'w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-accent/70 placeholder:text-faint'
@@ -50,6 +50,15 @@ export function LoginPage({ notice }: { notice?: string }) {
     // On success useSession() updates and the app renders.
   }
 
+  const withPasskey = async () => {
+    setBusy(true)
+    setError(null)
+    const res = await authClient.signIn.passkey()
+    setBusy(false)
+    if (res?.error) setError(/cancel|abort|not allowed/i.test(res.error.message ?? '') ? null : authErrorMessage(res.error, 'Passkey sign-in failed'))
+    else window.location.reload()
+  }
+
   return (
     <Card title="Sign in" subtitle={notice ?? 'Accounts are invite-only. Ask an admin for an invite link.'}>
       <form onSubmit={submit} className="space-y-4">
@@ -63,6 +72,16 @@ export function LoginPage({ notice }: { notice?: string }) {
         <button className={primaryBtn} disabled={busy}>
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
+        {passkeysSupported() && (
+          <button
+            type="button"
+            onClick={withPasskey}
+            disabled={busy}
+            className="w-full rounded-lg border border-line bg-surface-2 px-4 py-2 text-sm hover:bg-surface-3 disabled:opacity-60"
+          >
+            Sign in with a passkey
+          </button>
+        )}
         <p className="text-xs text-faint">Forgot your password? An admin can give you a reset link.</p>
       </form>
     </Card>

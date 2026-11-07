@@ -5,6 +5,7 @@ import crypto from 'node:crypto'
 import { betterAuth } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { admin } from 'better-auth/plugins/admin'
+import { passkey } from '@better-auth/passkey'
 import { config } from './config.ts'
 import { db, schema } from './db/index.ts'
 
@@ -24,7 +25,7 @@ export const auth = betterAuth({
   secret: config.sessionSecret,
   database: drizzleAdapter(db, {
     provider: 'sqlite',
-    schema: { user: schema.user, session: schema.session, account: schema.account, verification: schema.verification },
+    schema: { user: schema.user, session: schema.session, account: schema.account, verification: schema.verification, passkey: schema.passkey },
   }),
   emailAndPassword: {
     enabled: true,
@@ -57,7 +58,11 @@ export const auth = betterAuth({
     useSecureCookies: config.publicUrl.startsWith('https://'),
     ipAddress: { ipAddressHeaders: ['x-client-ip'] }, // set by the reverse proxy from the trusted end of X-Forwarded-For
   },
-  plugins: [admin({ defaultRole: 'member', adminRoles: ['admin'] })],
+  plugins: [
+    admin({ defaultRole: 'member', adminRoles: ['admin'] }),
+    // Passkeys are bound to the public domain: changing PUBLIC_URL's host means people add them again.
+    passkey({ rpID: new URL(config.publicUrl).hostname, rpName: 'qt-chat', origin: config.publicUrl }),
+  ],
 })
 
 export type SessionUser = typeof auth.$Infer.Session.user

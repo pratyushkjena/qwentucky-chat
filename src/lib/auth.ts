@@ -1,8 +1,9 @@
 import { createAuthClient } from 'better-auth/react'
 import { adminClient } from 'better-auth/client/plugins'
+import { passkeyClient } from '@better-auth/passkey/client'
 import type { CurrentUser } from '../types'
 
-export const authClient = createAuthClient({ basePath: '/api/auth', plugins: [adminClient()] })
+export const authClient = createAuthClient({ basePath: '/api/auth', plugins: [adminClient(), passkeyClient()] })
 
 export const useSession = authClient.useSession
 
@@ -19,6 +20,9 @@ export function authErrorMessage(e: { message?: string; code?: string; status?: 
   if (e.code === 'BANNED_USER' || /banned/i.test(e.message ?? '')) return 'This account has been disabled. Ask an admin.'
   return e.message || fallback
 }
+
+/** WebAuthn needs a secure context (https or localhost) and browser support. */
+export const passkeysSupported = () => typeof window !== 'undefined' && window.isSecureContext && 'PublicKeyCredential' in window
 
 export async function signOut() {
   await authClient.signOut()
