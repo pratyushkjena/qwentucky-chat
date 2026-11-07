@@ -13,7 +13,8 @@
     "db:generate": "drizzle-kit generate",
     "create-admin": "tsx scripts/create-admin.ts",
     "test:stream": "node scripts/test-stream.ts",
-    "search:setup": "bash scripts/setup-searxng.sh"
+    "search:setup": "bash scripts/setup-searxng.sh",
+    "backup": "tsx scripts/backup.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.6",
