@@ -1,10 +1,12 @@
-import { StrictMode, useEffect, useState } from 'react'
+import { lazy, StrictMode, Suspense, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import 'katex/dist/katex.min.css'
 import './index.css'
 import App from './App'
 import { InvitePage, LoginPage, ResetPasswordPage } from './components/AuthPages'
 import { toCurrentUser, useSession } from './lib/auth'
+
+const AdminDashboard = lazy(() => import('./components/admin/AdminDashboard'))
 
 /** Signed in -> the app; otherwise the sign-in page. A 401 from any API call signs the page out. */
 function Root() {
@@ -28,6 +30,13 @@ function Root() {
   if (isPending) return <div className="grid h-full place-items-center text-sm text-faint">Loading…</div>
   const user = toCurrentUser(data?.user)
   if (!user) return <LoginPage notice={expired ? 'Your session ended. Please sign in again.' : undefined} />
+  if (path === '/admin' || path === '/admin/') {
+    return (
+      <Suspense fallback={<div className="grid h-full place-items-center text-sm text-faint">Loading…</div>}>
+        <AdminDashboard user={user} />
+      </Suspense>
+    )
+  }
   return <App key={user.id} user={user} sessionToken={data?.session.token} onUserChanged={() => refetch()} />
 }
 

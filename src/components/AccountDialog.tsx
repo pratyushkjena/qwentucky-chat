@@ -5,16 +5,17 @@ import type { Conversation, CurrentUser } from '../types'
 import { api, authClient, authErrorMessage, passkeysSupported, signOut } from '../lib/auth'
 import { clearLegacyConversations, loadLegacyConversations, parseExport, uploadConversation } from '../lib/store'
 import { uid } from '../lib/util'
+import { compact, monthLabel, tzOffset, usd } from '../lib/format'
 import { inputCls } from './AuthPages'
 import { XIcon } from './icons'
 
 type Tab = 'profile' | 'devices' | 'keys' | 'import' | 'admin'
 
-const btn = 'rounded-lg border border-line bg-surface-2 px-3 py-1.5 text-sm hover:bg-surface-3 disabled:opacity-60'
-const primary = 'rounded-lg bg-accent-strong px-3 py-1.5 text-sm font-medium text-accent-fg hover:bg-accent disabled:bg-surface-2 disabled:text-faint'
+export const btn = 'rounded-lg border border-line bg-surface-2 px-3 py-1.5 text-sm hover:bg-surface-3 disabled:opacity-60'
+export const primary = 'rounded-lg bg-accent-strong px-3 py-1.5 text-sm font-medium text-accent-fg hover:bg-accent disabled:bg-surface-2 disabled:text-faint'
 const fmtDate = (t: number | string | Date) => new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+export function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="space-y-3">
       <h3 className="text-xs font-semibold tracking-wide text-faint uppercase">{title}</h3>
@@ -356,10 +357,19 @@ interface KeyRow {
   createdAt: number
   lastUsedAt: number | null
 }
+interface UsageTotals {
+  requests: number
+  promptTokens: number
+  completionTokens: number
+  cost: number
+}
 interface Usage {
   days: number
-  total: { requests: number; promptTokens: number; completionTokens: number }
-  bySource: Record<string, { requests: number; promptTokens: number; completionTokens: number }>
+  total: UsageTotals
+  bySource: Record<string, UsageTotals>
+  months: (UsageTotals & { month: string })[]
+  pricing: { inputPerMTok: number; outputPerMTok: number }
+  limits: { maxOutputTokens: number | null }
 }
 
 function KeysTab() {
@@ -372,7 +382,7 @@ function KeysTab() {
 
   const load = useCallback(async () => {
     try {
-      const [k, u] = await Promise.all([api<KeyRow[]>('/api/me/keys'), api<Usage>('/api/me/usage')])
+      const [k, u] = await Promise.all([api<KeyRow[]>('/api/me/keys'), api<Usage>(`/api/me/usage?tz=${tzOffset()}`)])
       setKeys(k)
       setUsage(u)
     } catch (e) {
@@ -438,24 +448,53 @@ function KeysTab() {
         )}
       </Section>
       {usage && (
-        <Section title={`Your usage (last ${usage.days} days)`}>
-          <div className="grid grid-cols-3 gap-2 text-sm">
+        <Section title="Your usage and cost">
+          <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
             {(
               [
-                ['Requests', usage.total.requests],
-                ['Prompt tokens', usage.total.promptTokens],
-                ['Output tokens', usage.total.completionTokens],
+                ['This month', usd(usage.months[0]?.cost ?? 0)],
+                [`Last ${usage.days} days`, usd(usage.total.cost)],
+                ['Input tokens (30 d)', fmt(usage.total.promptTokens)],
+                ['Output tokens (30 d)', fmt(usage.total.completionTokens)],
               ] as const
-            ).map(([label, n]) => (
+            ).map(([label, v]) => (
               <div key={label} className="rounded-xl border border-line bg-surface/60 p-3">
                 <div className="text-xs text-faint">{label}</div>
-                <div className="mt-0.5 text-lg font-semibold tabular-nums">{fmt(n)}</div>
+                <div className="mt-0.5 text-lg font-semibold tabular-nums">{v}</div>
               </div>
             ))}
           </div>
           <p className="text-xs text-faint">
-            Chat: {fmt(usage.bySource.chat?.requests ?? 0)} replies · API: {fmt(usage.bySource.api?.requests ?? 0)} requests
+            Chat: {fmt(usage.bySource.chat?.requests ?? 0)} replies ({usd(usage.bySource.chat?.cost ?? 0)}) · API: {fmt(usage.bySource.api?.requests ?? 0)} requests (
+            {usd(usage.bySource.api?.cost ?? 0)}) · Pricing: {usd(usage.pricing.inputPerMTok)} per 1M input tokens, {usd(usage.pricing.outputPerMTok)} per 1M output
+            tokens{usage.limits.maxOutputTokens ? ` · replies are capped at ${fmt(usage.limits.maxOutputTokens)} output tokens` : ''}.
           </p>
+          {usage.months.some((m) => m.requests > 0) && (
+            <table className="w-full text-sm">
+              <thead className="text-xs text-faint">
+                <tr>
+                  <th className="py-1 text-left font-normal">Month</th>
+                  <th className="py-1 text-right font-normal">Requests</th>
+                  <th className="py-1 text-right font-normal">Input</th>
+                  <th className="py-1 text-right font-normal">Output</th>
+                  <th className="py-1 text-right font-normal">Cost</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line tabular-nums">
+                {usage.months
+                  .filter((m, i) => i === 0 || m.requests > 0)
+                  .map((m) => (
+                    <tr key={m.month}>
+                      <td className="py-1.5">{monthLabel(m.month)}</td>
+                      <td className="py-1.5 text-right">{fmt(m.requests)}</td>
+                      <td className="py-1.5 text-right">{compact(m.promptTokens)}</td>
+                      <td className="py-1.5 text-right">{compact(m.completionTokens)}</td>
+                      <td className="py-1.5 text-right font-medium">{usd(m.cost)}</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          )}
         </Section>
       )}
     </div>
@@ -481,7 +520,7 @@ interface UserRow {
   createdAt: number
 }
 
-function CopyLink({ label, url, note = 'Send it privately. It works once.' }: { label: string; url: string; note?: string }) {
+export function CopyLink({ label, url, note = 'Send it privately. It works once.' }: { label: string; url: string; note?: string }) {
   const [copied, setCopied] = useState(false)
   return (
     <div className="space-y-1.5 rounded-xl border border-accent/40 bg-surface/60 p-3">
@@ -503,7 +542,7 @@ function CopyLink({ label, url, note = 'Send it privately. It works once.' }: { 
   )
 }
 
-function AdminTab({ me }: { me: CurrentUser }) {
+export function AdminTab({ me, only }: { me: CurrentUser; only?: 'invites' }) {
   const [invites, setInvites] = useState<InviteRow[]>([])
   const [users, setUsers] = useState<UserRow[]>([])
   const [email, setEmail] = useState('')
@@ -545,6 +584,18 @@ function AdminTab({ me }: { me: CurrentUser }) {
 
   return (
     <div className="space-y-7">
+      {!only && (
+        <a
+          href="/admin"
+          className="flex items-center justify-between gap-3 rounded-xl border border-accent/40 bg-accent/10 px-4 py-3 text-sm hover:bg-accent/15"
+        >
+          <span>
+            <span className="font-medium">Admin dashboard</span>
+            <span className="block text-xs text-muted">Usage and cost analytics, people, monthly bills, pricing and limits.</span>
+          </span>
+          <span aria-hidden>→</span>
+        </a>
+      )}
       {error && <p className="text-sm text-danger">{error}</p>}
       <Section title="Invite someone">
         <form onSubmit={createInvite} className="flex flex-wrap gap-2">
@@ -574,7 +625,25 @@ function AdminTab({ me }: { me: CurrentUser }) {
           </ul>
         )}
       </Section>
-      <Section title={`People (${users.length})`}>
+      {only === 'invites' && invites.some((i) => i.status !== 'pending') && (
+        <Section title="Earlier invites">
+          <ul className="divide-y divide-line rounded-xl border border-line text-sm">
+            {invites
+              .filter((i) => i.status !== 'pending')
+              .slice(0, 30)
+              .map((i) => (
+                <li key={i.id} className="flex items-center gap-3 px-3 py-2">
+                  <div className="min-w-0 flex-1">
+                    {i.email ?? 'Anyone with the link'} · <span className="capitalize">{i.role}</span>
+                    <div className="text-xs text-faint">Created {fmtDate(i.createdAt)}</div>
+                  </div>
+                  <span className="text-xs text-muted capitalize">{i.status}</span>
+                </li>
+              ))}
+          </ul>
+        </Section>
+      )}
+      {!only && <Section title={`People (${users.length})`}>
         <ul className="divide-y divide-line rounded-xl border border-line text-sm">
           {users.map((u) => (
             <li key={u.id} className="flex flex-wrap items-center gap-2 px-3 py-2.5">
@@ -617,7 +686,7 @@ function AdminTab({ me }: { me: CurrentUser }) {
             </li>
           ))}
         </ul>
-      </Section>
+      </Section>}
     </div>
   )
 }

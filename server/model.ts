@@ -11,6 +11,7 @@ import { modelEnv, type ModelEnv } from './config.ts'
 import { ensureSearxng } from './searxng.ts'
 import { fetchPage, webSearch } from './tools.ts'
 import { ROOT } from './config.ts'
+import { meterStream, prepareModelRequest, recordUsage } from './usage.ts'
 
 const FALLBACK_MODEL = 'qwen3.8-27b'
 
@@ -85,7 +86,7 @@ async function searchAvailable(url: string): Promise<boolean> {
 }
 
 /** Forward one request to the model server, streaming the answer back. Aborts upstream if the client goes away. */
-async function forward(req: Request, subpath: string): Promise<Response> {
+async function forward(req: Request, subpath: string, userId?: string): Promise<Response> {
   const env = modelEnv()
   if (!env.baseUrl) return jsonError(500, 'config', 'MODEL_BASE_URL is not set in .env on the server.')
   if (!env.apiKey) return jsonError(500, 'config', 'MODEL_API_KEY is not set in .env on the server.')
@@ -99,6 +100,7 @@ async function forward(req: Request, subpath: string): Promise<Response> {
       const json = (await req.json()) as Record<string, unknown> | null
       // Fill in the model if the client didn't pick one.
       if (json && typeof json === 'object' && !json.model) json.model = await resolveModel(env)
+      if (json && typeof json === 'object' && userId) prepareModelRequest(json)
       body = JSON.stringify(json)
     } catch {
       return jsonError(400, 'upstream', 'Request body is not valid JSON')
@@ -134,7 +136,14 @@ async function forward(req: Request, subpath: string): Promise<Response> {
     return jsonError(upstream.status, 'upstream', detail || `Upstream error (HTTP ${upstream.status})`)
   }
 
-  return new Response(upstream.body, {
+  const t0 = performance.now()
+  const out =
+    userId && upstream.body
+      ? meterStream(upstream.body, (u) =>
+          recordUsage({ userId, source: 'chat', promptTokens: u?.prompt_tokens, completionTokens: u?.completion_tokens, durationMs: performance.now() - t0 }),
+        )
+      : upstream.body
+  return new Response(out, {
     status: upstream.status,
     headers: {
       'Content-Type': upstream.headers.get('content-type') ?? 'application/json',
@@ -169,8 +178,9 @@ async function llamaCppTokenCount(root: string, headers: Headers, body: Record<s
 export const modelRoutes = new Hono<AppEnv>()
 
 modelRoutes.get('/api/models', (c) => forward(c.req.raw, '/models'))
-modelRoutes.post('/api/chat/completions', (c) => forward(c.req.raw, '/chat/completions'))
-modelRoutes.post('/api/completions', (c) => forward(c.req.raw, '/completions'))
+// Used by the app for chat summaries; metered to the signed-in person like replies.
+modelRoutes.post('/api/chat/completions', (c) => forward(c.req.raw, '/chat/completions', c.get('user')!.id))
+modelRoutes.post('/api/completions', (c) => forward(c.req.raw, '/completions', c.get('user')!.id))
 
 modelRoutes.get('/local/config', async (c) => {
   const env = modelEnv()

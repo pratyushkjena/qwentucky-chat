@@ -192,6 +192,17 @@ export function Sidebar(props: Props) {
       )}
 
       <div className="border-t border-line p-2">
+        {props.user.role === 'admin' && (
+          <a
+            href="/admin"
+            className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-muted hover:bg-surface hover:text-fg"
+          >
+            <svg viewBox="0 0 20 20" className="size-5 shrink-0" fill="none" stroke="currentColor" strokeWidth={1.6} aria-hidden>
+              <path d="M3.5 16.5v-5M8.5 16.5v-9M13.5 16.5v-6.5M16.5 16.5h-13" strokeLinecap="round" />
+            </svg>
+            <span>Admin dashboard</span>
+          </a>
+        )}
         <button
           type="button"
           onClick={props.onOpenAccount}

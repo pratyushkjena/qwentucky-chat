@@ -23,23 +23,8 @@ import { ChatView } from './components/ChatView'
 import type { ComposerHandle } from './components/Composer'
 import { SettingsDialog } from './components/SettingsDialog'
 import { Sidebar, type ConnectionState } from './components/Sidebar'
+import { useTheme } from './lib/theme'
 
-
-function useTheme(theme: Settings['theme']) {
-  useEffect(() => {
-    const root = document.documentElement
-    const apply = (dark: boolean) => {
-      root.classList.toggle('dark', dark)
-      root.classList.toggle('light', !dark)
-    }
-    if (theme !== 'system') return apply(theme === 'dark')
-    const mq = window.matchMedia('(prefers-color-scheme: dark)')
-    apply(mq.matches)
-    const onChange = (e: MediaQueryListEvent) => apply(e.matches)
-    mq.addEventListener('change', onChange)
-    return () => mq.removeEventListener('change', onChange)
-  }, [theme])
-}
 
 const metaOf = (c: Conversation): NonNullable<SyncPayload['conversation']> => ({
   title: c.title,

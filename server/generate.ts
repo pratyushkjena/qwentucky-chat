@@ -21,8 +21,9 @@ import { jsonError, resolveModel } from './model.ts'
 import { loadConversationWire } from './routes/chats.ts'
 import { ensureSearxng } from './searxng.ts'
 import { fetchPage, webSearch, type ToolResult } from './tools.ts'
+import { capMaxTokens, recordUsage } from './usage.ts'
 
-const { messages, conversations, usageEvents } = schema
+const { messages, conversations } = schema
 const PYTHON_TIMEOUT_MS = 120_000
 const SAVE_EVERY_MS = 1000
 
@@ -48,6 +49,8 @@ interface Generation {
 const active = new Map<string, Generation>()
 
 export const activeGeneration = (convId: string) => active.get(convId)
+/** Replies being written right now (for the admin dashboard). */
+export const activeGenerationCount = () => active.size
 
 // ----- Persistence -----
 
@@ -160,6 +163,8 @@ async function run(g: Generation, history: ChatMessage[], systemPrompt: string, 
   let content = ''
   const steps: ToolStep[] = []
   let promptTokens: number | undefined
+  /** Input tokens summed over every round (each tool round re-sends the conversation); this is what's billed. */
+  let billedPromptTokens = 0
   let completionTokens = 0
   let gotUsage = false
   let finishReason: string | undefined
@@ -246,6 +251,7 @@ async function run(g: Generation, history: ChatMessage[], systemPrompt: string, 
         else if (ev.type === 'usage') {
           gotUsage = true
           promptTokens = ev.usage.prompt_tokens
+          billedPromptTokens += ev.usage.prompt_tokens ?? 0
           completionTokens += ev.usage.completion_tokens
         } else if (ev.type === 'error') error = { kind: 'upstream', status: 0, message: ev.message }
       }
@@ -320,11 +326,7 @@ async function run(g: Generation, history: ChatMessage[], systemPrompt: string, 
   for (const k of Object.keys(m) as (keyof ChatMessage)[]) if (m[k] === undefined) delete m[k]
 
   try {
-    if (gotUsage || tokens) {
-      db.insert(usageEvents)
-        .values({ userId: g.userId, conversationId: g.convId, promptTokens: promptTokens ?? null, completionTokens: tokens ?? null, durationMs: Math.round(end - t0), source: 'chat' })
-        .run()
-    }
+    recordUsage({ userId: g.userId, conversationId: g.convId, source: 'chat', promptTokens: billedPromptTokens || promptTokens, completionTokens: tokens, durationMs: end - t0 })
     saveMessage(g, false)
     db.update(conversations).set({ updatedAt: new Date() }).where(eq(conversations.id, g.convId)).run()
   } catch (e) {
@@ -417,7 +419,7 @@ generateRoutes.post('/api/chats/:id/generate', async (c) => {
     python: Boolean(body.python),
     temperature: num(body.temperature, 0.6, 0, 2),
     topP: num(body.topP, 0.95, 0, 1),
-    maxTokens: Math.round(num(body.maxTokens, 4096, 16, 131_072)),
+    maxTokens: capMaxTokens(Math.round(num(body.maxTokens, 4096, 16, 131_072)))!,
     timeZone: typeof body.timeZone === 'string' ? body.timeZone.slice(0, 64) : undefined,
     clientId: typeof body.clientId === 'string' ? body.clientId.slice(0, 64) : '',
   }

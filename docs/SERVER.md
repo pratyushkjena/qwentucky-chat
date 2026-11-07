@@ -56,6 +56,26 @@ cd qwentucky-chat && npm run create-admin -- --email you@example.com --name "You
   and their last 30 days of usage.
 - **Account → Import**: uploads chats left in their browser from before accounts existed, or JSON exports.
 
+## Admin dashboard, pricing and limits
+
+Admins have **Admin dashboard** in the sidebar (or open `/admin`):
+
+- **Overview**: revenue, active people, messages, requests, input/output tokens, each compared with the previous
+  period; tokens, revenue, active people and messages per day; top people; usage by source (chat app vs API keys);
+  a weekday × hour heatmap; live counts (replies being written, people signed in, storage). Pick 7 / 30 / 90 days or
+  12 months at the top right. Days follow your time zone.
+- **People**: everyone with chats, messages, requests, tokens, cost and last activity; sortable and searchable. Click
+  someone for their daily usage, usage per API key, and actions (reset link, role, disable).
+- **Billing**: a statement per person for any calendar month (input/output tokens and cost), with a CSV download.
+- **Invites**: create and revoke invite links; earlier invites.
+- **Pricing & limits**: the price per 1M input and output tokens (launch prices: $0.15 input, $0.50 output), and an
+  optional cap on output tokens per reply that applies in the app and on `/v1`. Changes are logged.
+
+How charging works: every model call made for someone (chat replies including each web-search/Python round, chat
+summaries, and `/v1` requests) is recorded with its token counts **and the prices at that moment**, so changing the
+price only affects new usage. Nothing is collected automatically: use the monthly statement to invoice people.
+People see their own usage, this month's cost and past months under **Account → API keys**.
+
 ## Security
 
 - Passwords are hashed by Better Auth; sessions are httpOnly, Secure, SameSite cookies (30 days).

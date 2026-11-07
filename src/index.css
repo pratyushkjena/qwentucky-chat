@@ -28,6 +28,12 @@
   --hl-title: #c3a6ff;
   --hl-attr: #7fd3ff;
   --hl-built: #ffab70;
+  /* Charts (admin dashboard): validated categorical pair + a one-hue sequential ramp. */
+  --series-1: #3987e5;
+  --series-2: #d95926;
+  --seq-lo: #1d2a3d;
+  --seq-hi: #6da7ec;
+  --grid: #24262c;
   color-scheme: dark;
 }
 .light {
@@ -54,6 +60,11 @@
   --hl-title: #8250df;
   --hl-attr: #0550ae;
   --hl-built: #953800;
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+  --seq-lo: #e4eefb;
+  --seq-hi: #184f95;
+  --grid: #e8e8ee;
   color-scheme: light;
 }
 
@@ -73,6 +84,8 @@
   --color-danger: var(--danger);
   --color-success: var(--success);
   --color-warning: var(--warning);
+  --color-series-1: var(--series-1);
+  --color-series-2: var(--series-2);
   --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
 }

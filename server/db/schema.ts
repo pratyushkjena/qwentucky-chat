@@ -4,7 +4,7 @@
 // columns, and the passkey plugin's passkey table). Their names and columns must match what Better Auth expects.
 
 import { sql } from 'drizzle-orm'
-import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
 const now = sql`(cast(unixepoch('subsecond') * 1000 as integer))`
 const ts = (name: string) => integer(name, { mode: 'timestamp_ms' })
@@ -201,9 +201,14 @@ export const usageEvents = sqliteTable(
     durationMs: integer('duration_ms'),
     /** 'chat' | 'api' | 'runner' */
     source: text('source').notNull(),
+    /** Which personal API key made the request (source 'api'). */
+    apiKeyId: text('api_key_id'),
+    /** Prices in effect when this was used, USD per 1M tokens, so changing prices never rewrites past bills. */
+    priceIn: real('price_in').notNull().default(0),
+    priceOut: real('price_out').notNull().default(0),
     at: ts('at').notNull().default(now),
   },
-  (t) => [index('usage_user_at_idx').on(t.userId, t.at)],
+  (t) => [index('usage_user_at_idx').on(t.userId, t.at), index('usage_at_idx').on(t.at)],
 )
 
 export const apiKeys = sqliteTable(

@@ -11,6 +11,7 @@ import { generateRoutes } from './generate.ts'
 import { signInLockout } from './lockout.ts'
 import { jsonError, modelRoutes } from './model.ts'
 import { adminRoutes, inviteRoutes } from './routes/accounts.ts'
+import { analyticsRoutes, myUsageRoutes } from './routes/analytics.ts'
 import { apiKeyRoutes, v1Routes } from './routes/apikeys.ts'
 import { chatRoutes } from './routes/chats.ts'
 
@@ -20,6 +21,7 @@ export type AppEnv = {
     session: Session['session'] | null
     /** Owner of the API key on /v1 requests. */
     apiUserId?: string
+    apiCaller?: { userId: string; keyId: string | null }
   }
 }
 
@@ -105,6 +107,8 @@ export function createApp() {
   app.route('/', chatRoutes)
   app.route('/', generateRoutes)
   app.route('/', apiKeyRoutes)
+  app.route('/', myUsageRoutes)
+  app.route('/', analyticsRoutes)
   app.route('/', adminRoutes)
   app.route('/', modelRoutes)
 
