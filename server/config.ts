@@ -79,6 +79,9 @@ function staticConfig() {
     sessionSecret: pick(f, 'SESSION_SECRET', 'BETTER_AUTH_SECRET'),
     databasePath,
     filesDir: path.join(path.dirname(databasePath), 'files'),
+    /** Second place each backup is copied to (ideally another disk or machine); empty = local only. */
+    backupCopyDir: pick(f, 'BACKUP_COPY_DIR') ? path.resolve(ROOT, pick(f, 'BACKUP_COPY_DIR')) : '',
+    backupCopyKeep: Number(pick(f, 'BACKUP_COPY_KEEP') || 90),
     /** Extra origins allowed to call the API with cookies (comma-separated), e.g. the Vite dev server. */
     extraOrigins: pick(f, 'TRUSTED_ORIGINS')
       .split(',')

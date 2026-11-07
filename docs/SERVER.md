@@ -105,7 +105,10 @@ journalctl --user -u qt-chat -f         # follow the app's log
 ```
 
 That also installs a **nightly backup** at 03:30 (`npm run backup`): a consistent copy of the database plus the
-uploaded files in `data/backups/<time>/`, keeping the last 14. To restore: stop qt-chat, copy `qt-chat.db` over
+uploaded files in `data/backups/<time>/` (time in UTC), keeping the last 14. Each backup is also copied, checked, to
+`BACKUP_COPY_DIR` in `.env` (here `/archive/pratyush.jena/misc/qwentucky-chat/backups/`, on the separate archive
+server, readable only by you), keeping the last 90. If that copy fails the local backup is kept and the job reports
+failure (`journalctl --user -u qt-backup`). To restore: stop qt-chat, copy `qt-chat.db` from either place over
 `data/qt-chat.db`, extract `files.tar.gz` into `data/`, start it again.
 
 **Updating the app:** `git pull && npm install && npm run build`, then restart qt-chat
