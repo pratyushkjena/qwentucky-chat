@@ -299,7 +299,28 @@ function readImage(file: File): Promise<PendingImage> {
   })
 }
 
+/** qt-code permission modes (upstream approval modes). YOLO is left out here on purpose: type /approval-mode yolo. */
+const MODES = [
+  { value: 'plan', label: 'Plan: read-only, no changes' },
+  { value: 'default', label: 'Ask: approve edits and commands' },
+  { value: 'auto-edit', label: 'Accept edits: ask for commands' },
+  { value: 'auto', label: 'Auto: model judges each action' },
+]
+
 function Composer({ disabled, onSend }: { disabled: boolean; onSend: (text: string, images: PendingImage[]) => Promise<void> }) {
+  // The terminal can change the mode too (Shift+Tab), so this shows the last mode chosen here, not a live value.
+  const [mode, setMode] = useState('')
+  const setModeTo = async (value: string) => {
+    setBusy(true)
+    setError(null)
+    try {
+      await onSend(`/approval-mode ${value}`, [])
+      setMode(value)
+    } catch (e) {
+      setError((e as Error).message)
+    }
+    setBusy(false)
+  }
   const [text, setText] = useState('')
   const [images, setImages] = useState<PendingImage[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -409,7 +430,26 @@ function Composer({ disabled, onSend }: { disabled: boolean; onSend: (text: stri
           <SendIcon />
         </button>
       </div>
-      <p className="mt-1.5 hidden text-xs text-faint md:block">Runs in your terminal session. Slash commands like /compress work too.</p>
+      <div className="mt-1.5 flex items-center gap-2">
+        <select
+          value={mode}
+          disabled={disabled || busy}
+          onChange={(e) => void setModeTo(e.target.value)}
+          className="rounded-md border border-line bg-surface px-1.5 py-1 text-xs text-muted outline-none focus:border-accent/60 disabled:opacity-50"
+          aria-label="Permission mode"
+          title="Permission mode for this session (same as Shift+Tab in the terminal)"
+        >
+          <option value="" disabled>
+            Mode…
+          </option>
+          {MODES.map((m) => (
+            <option key={m.value} value={m.value}>
+              {m.label}
+            </option>
+          ))}
+        </select>
+        <p className="hidden text-xs text-faint md:block">Runs in your terminal session. Slash commands like /compress work too.</p>
+      </div>
     </div>
   )
 }

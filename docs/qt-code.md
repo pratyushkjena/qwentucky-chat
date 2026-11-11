@@ -60,6 +60,37 @@ notes, and so on. See the [Qwen Code docs](https://qwenlm.github.io/qwen-code-do
 **Multi-agent features are on by default:** subagents, agent teams and parallel workflows. To turn one off for a
 session, set `QWEN_CODE_ENABLE_AGENT_TEAM=0` or `QWEN_CODE_ENABLE_WORKFLOWS=0`.
 
+## Permission modes
+
+Like Claude Code, qt-code has levels of permission. Switch with **Shift+Tab**, `/approval-mode <mode>`, or the
+mode menu under the message box in qt-work:
+
+| Mode | `/approval-mode` | File edits | Shell commands |
+| --- | --- | --- | --- |
+| Plan | `plan` | No (read-only analysis and a plan) | No |
+| **Ask** (our default) | `default` | Asks first | Asks first |
+| Accept edits | `auto-edit` | Automatic | Asks first |
+| Auto | `auto` | The model judges each action (an extra model call each time) | Same |
+| YOLO | `yolo` | Automatic | Automatic; use only in throwaway folders |
+
+To change the default for yourself, set `"tools": { "approvalMode": "auto-edit" }` in
+`~/.qwentucky-code/settings.json`.
+
+## Context window
+
+qt-code works within a 64k-token window and compacts older history automatically at about 85% (or run
+`/compress`). A fresh session starts at roughly 14k tokens (system prompt, tool definitions, project overview);
+`/context` shows the breakdown for your session. Large repositories and long `QWEN.md` files add to it.
+
+To keep the window small, qt-code ships with:
+
+- Rarely used tools (agent teams, notebooks, artifacts, image display, …) loaded on demand through `tool_search`
+  instead of described in every request. They still work when asked for.
+- Background memory agents (automatic memory extraction, consolidation and skill review) off: they cost an extra
+  model call per turn on the shared GPU. `QWEN.md` and `/memory` still work. Turn them on in your settings with
+  `"memory": { "enableManagedAutoMemory": true }`.
+- Subagents for big searches: each gets its own fresh window and returns only a summary.
+
 ## qt-work: drive a session from the browser or your phone
 
 In any `qt` session, type:
