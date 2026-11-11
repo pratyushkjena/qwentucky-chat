@@ -4,8 +4,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { api } from '../lib/auth'
 import type { CurrentUser } from '../types'
-import { CheckIcon, ChevronIcon, PaperclipIcon, SendIcon, TerminalIcon, TrashIcon, XIcon } from './icons'
+import { CheckIcon, ChevronIcon, CodeIcon, PaperclipIcon, SendIcon, TrashIcon, XIcon } from './icons'
 import { Markdown } from './Markdown'
+import { SidebarHeader } from './SidebarHeader'
 import { ThinkingPanel } from './ThinkingPanel'
 
 // ----- Types -----
@@ -641,16 +642,61 @@ function SessionView({ id, onBack, onDeleted }: { id: string; onBack: () => void
 
 // ----- Page -----
 
-function EmptyHelp({ children }: { children?: ReactNode }) {
+function CopyLine({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false)
   return (
-    <div className="mx-auto max-w-md p-6 text-sm text-muted">
+    <div className="flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2">
+      <code className="min-w-0 flex-1 overflow-x-auto font-mono text-[13px] whitespace-nowrap text-fg">{text}</code>
+      <button
+        type="button"
+        onClick={() => {
+          void navigator.clipboard?.writeText(text).then(() => {
+            setCopied(true)
+            setTimeout(() => setCopied(false), 1500)
+          })
+        }}
+        className="shrink-0 rounded-md px-2 py-1 text-xs text-muted hover:bg-surface-2 hover:text-fg"
+      >
+        {copied ? 'Copied' : 'Copy'}
+      </button>
+    </div>
+  )
+}
+
+function NewSessionPanel({ onBack, children }: { onBack?: () => void; children?: ReactNode }) {
+  const steps: [string, ReactNode][] = [
+    ['Install qt-code (once per computer)', <CopyLine key="i" text={`curl -fsSL ${window.location.origin}/install.sh | bash`} />],
+    ['Open your project and start a session', <CopyLine key="q" text="cd your-project && qt" />],
+    ['Turn on remote control inside the session', <CopyLine key="r" text="/remote-control" />],
+  ]
+  return (
+    <div className="mx-auto w-full max-w-lg p-6">
+      {onBack && (
+        <button type="button" onClick={onBack} className="mb-4 inline-flex items-center gap-1 text-sm text-muted hover:text-fg md:hidden">
+          <ChevronIcon className="size-4 rotate-180" /> Sessions
+        </button>
+      )}
       {children}
-      <p className="mb-3 text-fg">In a qt-code session on your computer, type:</p>
-      <pre className="mb-3 rounded-lg border border-line bg-surface p-3 font-mono text-[13px] text-fg">/remote-control</pre>
-      <p className="mb-3">It shows up here. Follow it live, send messages and images, and approve commands from any device.</p>
-      <p className="text-faint">
-        Not installed yet? <span className="font-mono">curl -fsSL {window.location.origin}/install.sh | bash</span>
+      <div className="mb-1 flex items-center gap-2">
+        <CodeIcon width={20} height={20} className="text-accent" />
+        <h2 className="text-lg font-semibold">Start a coding session</h2>
+      </div>
+      <p className="mb-5 text-sm text-muted">
+        qt-code runs on your computer. Turn on remote control and the session appears here, so you can follow it, send messages and images, and
+        approve changes from any device.
       </p>
+      <ol className="space-y-4">
+        {steps.map(([label, body], n) => (
+          <li key={label} className="flex gap-3">
+            <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full bg-surface-2 text-xs font-semibold text-muted">{n + 1}</span>
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <div className="text-sm text-fg">{label}</div>
+              {body}
+            </div>
+          </li>
+        ))}
+      </ol>
+      <p className="mt-5 text-xs text-faint">Already signed in on this computer? Skip step 1. Sessions only you can see.</p>
     </div>
   )
 }
@@ -658,6 +704,7 @@ function EmptyHelp({ children }: { children?: ReactNode }) {
 export default function WorkPage({ user, initialId }: { user: CurrentUser; initialId: string | null }) {
   const [sessions, setSessions] = useState<SessionInfo[] | null>(null)
   const [selected, setSelected] = useState<string | null>(initialId)
+  const [showNew, setShowNew] = useState(false)
 
   const loadList = useCallback(async () => {
     try {
@@ -678,6 +725,7 @@ export default function WorkPage({ user, initialId }: { user: CurrentUser; initi
     return () => window.removeEventListener('popstate', onPop)
   }, [])
   const open = (id: string | null) => {
+    setShowNew(false)
     setSelected(id)
     window.history.pushState(null, '', id ? `/work/${id}` : '/work')
   }
@@ -710,22 +758,21 @@ export default function WorkPage({ user, initialId }: { user: CurrentUser; initi
 
   return (
     <div className="flex h-full bg-bg text-fg">
-      <aside className={`${selected ? 'hidden md:flex' : 'flex'} w-full shrink-0 flex-col border-r border-line bg-sidebar md:w-72`}>
-        <div className="flex items-center gap-2 border-b border-line px-3 py-3">
-          <a href="/" className="grid size-8 place-items-center rounded-lg text-muted hover:bg-surface" aria-label="Back to chat" title="Back to chat">
-            <ChevronIcon className="size-4 rotate-180" />
-          </a>
-          <TerminalIcon className="size-5 text-accent" />
-          <h1 className="font-semibold">qt-work</h1>
-          <span className="ml-auto truncate text-xs text-faint">{user.name || user.email}</span>
-        </div>
+      <aside className={`${selected || showNew ? 'hidden md:flex' : 'flex'} w-full shrink-0 flex-col border-r border-line bg-sidebar md:w-72`}>
+        <SidebarHeader
+          mode="code"
+          newLabel="New session"
+          onNew={() => {
+            setSelected(null)
+            setShowNew(true)
+            window.history.pushState(null, '', '/work')
+          }}
+        />
         <div className="min-h-0 flex-1 overflow-y-auto p-2">
           {sessions === null ? (
             <p className="p-3 text-sm text-faint">Loading…</p>
           ) : sessions.length === 0 ? (
-            <div className="md:hidden">
-              <EmptyHelp />
-            </div>
+            <p className="px-3 py-6 text-center text-sm text-faint">No coding sessions yet. Tap New session to start one.</p>
           ) : (
             <>
               {live.length > 0 && <div className="px-2.5 pt-1 pb-1 text-xs font-medium tracking-wide text-faint uppercase">Running</div>}
@@ -735,8 +782,14 @@ export default function WorkPage({ user, initialId }: { user: CurrentUser; initi
             </>
           )}
         </div>
+        <div className="flex items-center gap-2.5 border-t border-line px-4 py-3 text-sm text-muted">
+          <span className="grid size-5 shrink-0 place-items-center rounded-full bg-surface-3 text-[11px] font-semibold text-fg">
+            {(user.name || user.email).slice(0, 1).toUpperCase()}
+          </span>
+          <span className="truncate">{user.name || user.email}</span>
+        </div>
       </aside>
-      <main className={`${selected ? 'flex' : 'hidden md:flex'} min-w-0 flex-1`}>
+      <main className={`${selected || showNew ? 'flex' : 'hidden md:flex'} min-w-0 flex-1`}>
         {selected ? (
           <SessionView
             key={selected}
@@ -749,7 +802,9 @@ export default function WorkPage({ user, initialId }: { user: CurrentUser; initi
           />
         ) : (
           <div className="flex-1 overflow-y-auto">
-            <EmptyHelp>{sessions && sessions.length > 0 && <p className="mb-4 text-fg">Pick a session on the left, or start a new one.</p>}</EmptyHelp>
+            <NewSessionPanel onBack={() => setShowNew(false)}>
+              {!showNew && sessions && sessions.length > 0 && <p className="mb-6 text-sm text-muted">Pick a session on the left, or start a new one:</p>}
+            </NewSessionPanel>
           </div>
         )}
       </main>

@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react'
 import type { Conversation, CurrentUser } from '../types'
 import { groupByDate } from '../lib/util'
-import { CheckIcon, PencilIcon, PlusIcon, SearchIcon, SettingsIcon, TerminalIcon, TrashIcon, XIcon } from './icons'
+import { CheckIcon, PencilIcon, SearchIcon, SettingsIcon, TrashIcon, XIcon } from './icons'
+import { SidebarHeader } from './SidebarHeader'
 
 export type ConnectionState = { status: 'checking' } | { status: 'ok'; model: string } | { status: 'error'; message: string }
 
@@ -22,6 +23,8 @@ interface Props {
   onImport: () => void
   /** Changes not yet saved to the server. */
   unsaved: boolean
+  /** Hide the sidebar. */
+  onCollapse?: () => void
 }
 
 function matches(c: Conversation, q: string) {
@@ -132,20 +135,9 @@ export function Sidebar(props: Props) {
 
   return (
     <aside className="flex h-full w-72 shrink-0 flex-col border-r border-line bg-sidebar">
-      <div className="flex items-center gap-2 px-3 pt-3 pb-2">
-        <div className="grid size-7 place-items-center rounded-lg bg-accent-strong text-sm font-bold text-accent-fg">Q</div>
-        <span className="font-semibold">qt-chat</span>
-      </div>
+      <SidebarHeader mode="chat" onNew={props.onNew} newLabel="New chat" shortcut="⌘K" onCollapse={props.onCollapse} />
 
-      <div className="space-y-2 px-3 pb-2">
-        <button
-          type="button"
-          onClick={props.onNew}
-          className="flex w-full items-center gap-2 rounded-lg border border-line px-3 py-2 text-sm hover:bg-surface"
-        >
-          <PlusIcon /> New chat
-          <kbd className="ml-auto rounded border border-line px-1.5 text-[11px] text-faint">⌘K</kbd>
-        </button>
+      <div className="px-3 pb-2">
         <label className="flex items-center gap-2 rounded-lg bg-surface px-3 py-2 text-sm focus-within:ring-1 focus-within:ring-accent/60">
           <SearchIcon className="text-faint" />
           <input
@@ -192,14 +184,6 @@ export function Sidebar(props: Props) {
       )}
 
       <div className="border-t border-line p-2">
-        <a
-          href="/work"
-          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-muted hover:bg-surface hover:text-fg"
-        >
-          <TerminalIcon className="size-5 shrink-0" />
-          <span>qt-work</span>
-          <span className="ml-auto text-[11px] text-faint">coding sessions</span>
-        </a>
         {props.user.role === 'admin' && (
           <a
             href="/admin"

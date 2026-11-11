@@ -62,3 +62,8 @@ export const GlobeIcon = (p: P) => (
   </svg>
 )
 export const CodeIcon = (p: P) => <svg {...base(p)}><path d="m8 7-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16" /></svg>
+export const ChatBubbleIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M20 11.5a7.5 7.5 0 0 1-11 6.6L4 19.5l1.4-4.6A7.5 7.5 0 1 1 20 11.5Z" />
+  </svg>
+)

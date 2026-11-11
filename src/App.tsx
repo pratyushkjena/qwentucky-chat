@@ -691,6 +691,7 @@ export default function App({ user, sessionToken, onUserChanged }: { user: Curre
           importCount={legacyCount}
           onImport={() => setAccountOpen('import')}
           unsaved={sync.unsaved}
+          onCollapse={() => setSidebarOpen(false)}
         />
       )}
       <ChatView
