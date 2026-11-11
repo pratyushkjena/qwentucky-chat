@@ -9,9 +9,11 @@ import { config, modelEnv, ROOT } from './config.ts'
 import { runMigrations } from './db/index.ts'
 import { recoverInterruptedGenerations } from './generate.ts'
 import { ensureSearxng } from './searxng.ts'
+import { recoverWorkSessions } from './routes/work.ts'
 
 runMigrations()
 recoverInterruptedGenerations()
+recoverWorkSessions()
 
 const app = createApp()
 const dist = path.join(ROOT, 'dist')

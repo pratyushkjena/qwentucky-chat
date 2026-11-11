@@ -4,9 +4,11 @@ import 'katex/dist/katex.min.css'
 import './index.css'
 import App from './App'
 import { InvitePage, LoginPage, ResetPasswordPage } from './components/AuthPages'
+import { DevicePage } from './components/DevicePage'
 import { toCurrentUser, useSession } from './lib/auth'
 
 const AdminDashboard = lazy(() => import('./components/admin/AdminDashboard'))
+const WorkPage = lazy(() => import('./components/WorkPage'))
 
 /** Signed in -> the app; otherwise the sign-in page. A 401 from any API call signs the page out. */
 function Root() {
@@ -30,6 +32,15 @@ function Root() {
   if (isPending) return <div className="grid h-full place-items-center text-sm text-faint">Loading…</div>
   const user = toCurrentUser(data?.user)
   if (!user) return <LoginPage notice={expired ? 'Your session ended. Please sign in again.' : undefined} />
+  if (path === '/device' || path === '/device/') return <DevicePage />
+  const work = /^\/work(?:\/([^/]+))?\/?$/.exec(path)
+  if (work) {
+    return (
+      <Suspense fallback={<div className="grid h-full place-items-center text-sm text-faint">Loading…</div>}>
+        <WorkPage user={user} initialId={work[1] ? decodeURIComponent(work[1]) : null} />
+      </Suspense>
+    )
+  }
   if (path === '/admin' || path === '/admin/') {
     return (
       <Suspense fallback={<div className="grid h-full place-items-center text-sm text-faint">Loading…</div>}>

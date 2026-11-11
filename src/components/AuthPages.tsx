@@ -8,7 +8,7 @@ export const inputCls =
 export const primaryBtn =
   'w-full rounded-lg bg-accent-strong px-4 py-2 text-sm font-medium text-accent-fg hover:bg-accent disabled:bg-surface-2 disabled:text-faint'
 
-function Card({ title, subtitle, children }: { title: string; subtitle?: ReactNode; children: ReactNode }) {
+export function Card({ title, subtitle, children }: { title: string; subtitle?: ReactNode; children: ReactNode }) {
   return (
     <div className="grid min-h-full place-items-center overflow-y-auto bg-bg p-4">
       <div className="w-full max-w-sm rounded-2xl border border-line bg-sidebar p-6 shadow-xl">
@@ -23,7 +23,7 @@ function Card({ title, subtitle, children }: { title: string; subtitle?: ReactNo
   )
 }
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
+export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="block space-y-1.5">
       <span className="text-sm text-muted">{label}</span>
@@ -32,7 +32,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-const ErrorText = ({ text }: { text: string | null }) => (text ? <p className="text-sm text-danger">{text}</p> : null)
+export const ErrorText = ({ text }: { text: string | null }) => (text ? <p className="text-sm text-danger">{text}</p> : null)
 
 export function LoginPage({ notice }: { notice?: string }) {
   const [email, setEmail] = useState('')

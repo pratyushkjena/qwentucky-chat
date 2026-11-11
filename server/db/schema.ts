@@ -199,9 +199,9 @@ export const usageEvents = sqliteTable(
     promptTokens: integer('prompt_tokens'),
     completionTokens: integer('completion_tokens'),
     durationMs: integer('duration_ms'),
-    /** 'chat' | 'api' | 'runner' */
+    /** 'chat' | 'api' | 'agent' | 'runner' */
     source: text('source').notNull(),
-    /** Which personal API key made the request (source 'api'). */
+    /** Which personal API key made the request (source 'api' or 'agent'). */
     apiKeyId: text('api_key_id'),
     /** Prices in effect when this was used, USD per 1M tokens, so changing prices never rewrites past bills. */
     priceIn: real('price_in').notNull().default(0),
@@ -261,4 +261,47 @@ export const auditLog = sqliteTable(
     at: ts('at').notNull().default(now),
   },
   (t) => [index('audit_at_idx').on(t.at)],
+)
+
+// ----- qt-work: remote-controlled qt-code sessions -----
+
+/** A qt-code terminal session started with `qt --remote`, mirrored to the web app (server/routes/work.ts). */
+export const workSessions = sqliteTable(
+  'work_sessions',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    /** The personal API key (device) the bridge signed in with. */
+    apiKeyId: text('api_key_id'),
+    hostname: text('hostname').notNull(),
+    cwd: text('cwd').notNull(),
+    model: text('model'),
+    clientVersion: text('client_version'),
+    /** First prompt, shortened; shown in the sessions list. */
+    title: text('title'),
+    /** 'working' | 'waiting' (approval needed) | 'idle' | 'ended' */
+    status: text('status').notNull().default('idle'),
+    createdAt: ts('created_at').notNull().default(now),
+    lastSeenAt: ts('last_seen_at').notNull().default(now),
+    endedAt: ts('ended_at'),
+  },
+  (t) => [index('work_sessions_user_idx').on(t.userId, t.lastSeenAt)],
+)
+
+/** Completed events of a work session (messages, tool results, approvals). Streaming deltas are not stored. */
+export const workEvents = sqliteTable(
+  'work_events',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => workSessions.id, { onDelete: 'cascade' }),
+    type: text('type').notNull(),
+    /** The event as qt-code's dual output emitted it (JSON). */
+    data: text('data', { mode: 'json' }).notNull(),
+    at: ts('at').notNull().default(now),
+  },
+  (t) => [index('work_events_session_idx').on(t.sessionId, t.id)],
 )

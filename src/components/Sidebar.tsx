@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import type { Conversation, CurrentUser } from '../types'
 import { groupByDate } from '../lib/util'
-import { CheckIcon, PencilIcon, PlusIcon, SearchIcon, SettingsIcon, TrashIcon, XIcon } from './icons'
+import { CheckIcon, PencilIcon, PlusIcon, SearchIcon, SettingsIcon, TerminalIcon, TrashIcon, XIcon } from './icons'
 
 export type ConnectionState = { status: 'checking' } | { status: 'ok'; model: string } | { status: 'error'; message: string }
 
@@ -192,6 +192,14 @@ export function Sidebar(props: Props) {
       )}
 
       <div className="border-t border-line p-2">
+        <a
+          href="/work"
+          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-muted hover:bg-surface hover:text-fg"
+        >
+          <TerminalIcon className="size-5 shrink-0" />
+          <span>qt-work</span>
+          <span className="ml-auto text-[11px] text-faint">coding sessions</span>
+        </a>
         {props.user.role === 'admin' && (
           <a
             href="/admin"

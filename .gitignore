@@ -10,3 +10,6 @@ searxng/.venv
 searxng/settings.yml
 searxng/*.log
 data/
+
+# qt-code releases served at /install.sh (published from the qwentucky-code repo)
+/releases/

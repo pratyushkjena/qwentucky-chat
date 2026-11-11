@@ -321,12 +321,54 @@ passkey, chat with images, and get a push notification when a reply finishes.
 
 ### Agent engine
 
-- **First choice: OpenCode** in server mode. It's open source (MIT), has an HTTP API with an event stream, a permission
-  system, and supports OpenAI-compatible models. The runner uses its API, so we get structured events (diffs, tool calls,
-  permission requests) to show nicely.
-- **Fallback: any CLI agent in a terminal** (Qwen Code, Aider) through a PTY, shown with xterm.js. It's less structured,
+- **First choice: our own agent, `qwentucky-code`** (see below). The runner starts it with `qt-code serve` and uses its
+  HTTP + SSE API, so we get structured events (messages, diffs, tool calls, permission requests) and own both ends.
+- **Second choice: OpenCode** in server mode (MIT, HTTP API with an event stream and permission system), if our fork
+  stalls.
+- **Fallback: any CLI agent in a terminal** (Aider, etc.) through a PTY, shown with xterm.js. It's less structured,
   but works with any tool.
 - The agent talks to the model through qt-chat's `/v1` with the user's own API key, so usage and limits apply.
+
+### Our agent: qwentucky-code (a fork of Qwen Code)
+
+[Qwen Code](https://github.com/QwenLM/qwen-code) is a TypeScript coding agent (Apache-2.0; started from Gemini CLI,
+independent since v0.1) with a headless mode (`-p`), a daemon with an HTTP + SSE API (`serve`), and a TypeScript SDK.
+We fork it and make it ours.
+
+**qt-work (2026-11-11):** remote control of terminal sessions is built: `qt --remote` mirrors a session to `/work`
+in the web app (live transcript, prompts, images, approvals), using qt-code's dual output and an outbound HTTPS
+bridge instead of a separate runner. Starting new sessions from the web (the `qt-code work` background service)
+is the next step. See `docs/qt-code.md`.
+
+**Status (2026-11-11):** steps 1–4 and 6 built and tested against a test server: fork on Qwen Code v0.27.2,
+`qt-code login` pairing (`/device`), agent concurrency gate and `agent` usage source. Spike result: tool calls,
+reasoning and subagents work on the 27B model; heavy thinking makes multi-step turns slow (~40 tok/s), so
+tuning thinking for subagents is next. See `docs/qt-code.md`.
+
+- **Names:** repo and npm package `qwentucky-code`; commands `qt-code` and the short alias `qt`. Requires Node 22+.
+- **Fork hygiene:** keep an `upstream` remote and merge about monthly. Keep our changes small and in few files
+  (branding, defaults, a provider module) so merges stay cheap. Keep `LICENSE` and `NOTICE`, and note our changes.
+
+Steps:
+
+1. **Spike (before forking):** run stock Qwen Code against qt-chat's `/v1` with a personal API key. Check tool-call
+   parsing through llama-server (`--jinja`), that `reasoning_content` (`--think deepseek`) is handled and doesn't leak,
+   behaviour within the shared 131k KV pool, and whether the 27B model finishes a real multi-step edit. Whatever
+   breaks becomes the fork's to-do list.
+2. **Fork and rebrand:** repo, binary names, config folder (`~/.qwentucky-code`), banner.
+3. **Make it ours:**
+   - `qt-code login`: pairing code → personal API key from qt-chat (same flow as runner pairing). No env vars.
+   - Default provider is qt-chat `/v1`, model `qwen3.8-27b`; works right after install.
+   - Hide Qwen-account sign-in; telemetry off by default; nothing goes to outside services.
+   - Tuned for our model: shorter system prompt, Qwen sampling defaults, compression threshold, tool-output limits.
+   - Send `X-Client: qwentucky-code` so the admin dashboard can split agent usage from chat usage.
+4. **Distribute:** `npm i -g github:pratyushkjena/qwentucky-code` (or a release tarball) first; single binary later.
+   Document in `docs/qt-code.md`.
+5. **Runner integration:** qt-runner starts `qt-code serve` on loopback only, with `QWEN_SERVER_TOKEN` and
+   `--require-auth` (without them any local process can run code through it), and relays its SSE events over the
+   outbound WebSocket. Its permission requests become the approve/deny cards and push notifications.
+6. **Protect GPU capacity:** agent sessions use much more context than chat, and the 4 slots share one KV pool. Add
+   a per-user and global concurrency limit for agent traffic, possibly a dedicated slot.
 
 ### Safety model
 

@@ -1,0 +1,718 @@
+// qt-work: follow and drive your qt-code terminal sessions (started with `qt --remote`) from the browser or a
+// phone. Server side: server/routes/work.ts. Events are qt-code's dual-output stream (Claude-style messages).
+
+import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { api } from '../lib/auth'
+import type { CurrentUser } from '../types'
+import { CheckIcon, ChevronIcon, PaperclipIcon, SendIcon, TerminalIcon, TrashIcon, XIcon } from './icons'
+import { Markdown } from './Markdown'
+import { ThinkingPanel } from './ThinkingPanel'
+
+// ----- Types -----
+
+type Status = 'working' | 'waiting' | 'idle' | 'ended'
+
+interface SessionInfo {
+  id: string
+  hostname: string
+  cwd: string
+  model: string | null
+  title: string | null
+  status: Status
+  connected: boolean
+  waiting: number
+  createdAt: number
+  lastSeenAt: number
+  endedAt: number | null
+}
+
+type Block =
+  | { type: 'text'; text: string }
+  | { type: 'thinking'; thinking: string }
+  | { type: 'tool_use'; id: string; name: string; input: Record<string, unknown> }
+  | { type: 'tool_result'; tool_use_id: string; is_error?: boolean; content: unknown }
+  | { type: string; [k: string]: unknown }
+
+interface WorkEvent {
+  type: string
+  subtype?: string
+  uuid?: string
+  message?: { id?: string; role?: string; content?: Block[] | string }
+  event?: { type: string; index?: number; content_block?: { type: string }; delta?: { type: string; text?: string; thinking?: string } }
+  request_id?: string
+  request?: { subtype?: string; tool_name?: string; tool_use_id?: string; input?: Record<string, unknown> }
+  response?: { request_id?: string; tool_use_id?: string; response?: { allowed?: boolean }; subtype?: string }
+}
+
+interface Detail {
+  session: SessionInfo
+  events: WorkEvent[]
+  truncated: boolean
+  open: WorkEvent[]
+  partial: WorkEvent[]
+}
+
+// ----- Helpers -----
+
+const UPLOAD_REF = /@(\S*qt-work-uploads\S*)/g
+const FILES_MARKER = '--- Content from referenced files ---'
+
+function basename(p: string) {
+  const parts = p.split('/').filter(Boolean)
+  return parts[parts.length - 1] ?? p
+}
+
+function ago(ms: number) {
+  const s = Math.round((Date.now() - ms) / 1000)
+  if (s < 60) return 'just now'
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`
+  return new Date(ms).toLocaleDateString()
+}
+
+/** The prompt as typed: without file contents qt-code expanded, and with uploaded images counted. */
+function cleanPrompt(text: string): { text: string; images: number } {
+  const before = text.split(FILES_MARKER)[0]
+  const images = [...before.matchAll(UPLOAD_REF)].length
+  return { text: before.replace(UPLOAD_REF, '').trim(), images }
+}
+
+function resultText(content: unknown): string {
+  if (typeof content === 'string') return content
+  if (Array.isArray(content)) {
+    return content
+      .map((c) => (c && typeof c === 'object' && 'text' in c ? String((c as { text: unknown }).text) : ''))
+      .filter(Boolean)
+      .join('\n')
+  }
+  return content == null ? '' : JSON.stringify(content, null, 2)
+}
+
+/** One line describing a tool call. */
+function toolSummary(name: string, input: Record<string, unknown> = {}): string {
+  const s = (k: string) => (typeof input[k] === 'string' ? (input[k] as string) : '')
+  return (
+    s('command') ||
+    s('file_path') ||
+    s('absolute_path') ||
+    s('path') ||
+    s('pattern') ||
+    s('query') ||
+    s('url') ||
+    s('description') ||
+    s('prompt').slice(0, 120) ||
+    (Object.keys(input).length ? JSON.stringify(input).slice(0, 160) : name)
+  )
+}
+
+const STATUS_LABEL: Record<Status, string> = { working: 'Working', waiting: 'Needs approval', idle: 'Idle', ended: 'Ended' }
+
+function StatusPill({ status, connected }: { status: Status; connected: boolean }) {
+  const offline = status !== 'ended' && !connected
+  const cls =
+    status === 'waiting'
+      ? 'border-warning/50 text-warning'
+      : status === 'working' && !offline
+        ? 'border-accent/50 text-accent'
+        : 'border-line text-faint'
+  return (
+    <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${cls}`}>
+      <span
+        className={`size-1.5 rounded-full ${
+          status === 'waiting' ? 'bg-warning' : status === 'working' && !offline ? 'animate-pulse bg-accent' : status === 'idle' && !offline ? 'bg-success' : 'bg-faint'
+        }`}
+      />
+      {offline ? 'Reconnecting…' : STATUS_LABEL[status]}
+    </span>
+  )
+}
+
+// ----- Transcript model -----
+
+type Item =
+  | { kind: 'user'; key: string; text: string; images: number }
+  | { kind: 'thinking'; key: string; text: string; active: boolean }
+  | { kind: 'text'; key: string; text: string; streaming: boolean }
+  | { kind: 'tool'; key: string; id: string; name: string; input: Record<string, unknown>; result?: { text: string; error: boolean } }
+  | { kind: 'decision'; key: string; allowed: boolean }
+
+function buildItems(events: WorkEvent[], partial: WorkEvent[]): Item[] {
+  const items: Item[] = []
+  const tools = new Map<string, Extract<Item, { kind: 'tool' }>>()
+  events.forEach((ev, i) => {
+    const key = ev.uuid ?? String(i)
+    if (ev.type === 'user') {
+      const content = ev.message?.content
+      if (typeof content === 'string') {
+        const p = cleanPrompt(content)
+        items.push({ kind: 'user', key, ...p })
+        return
+      }
+      for (const [j, b] of (content ?? []).entries()) {
+        if (b.type === 'text' && typeof (b as { text?: unknown }).text === 'string') {
+          const p = cleanPrompt((b as { text: string }).text)
+          if (p.text || p.images) items.push({ kind: 'user', key: `${key}-${j}`, ...p })
+        } else if (b.type === 'tool_result') {
+          const r = b as { tool_use_id: string; is_error?: boolean; content: unknown }
+          const t = tools.get(r.tool_use_id)
+          if (t) t.result = { text: resultText(r.content), error: !!r.is_error }
+        }
+      }
+    } else if (ev.type === 'assistant') {
+      const content = Array.isArray(ev.message?.content) ? ev.message.content : []
+      for (const [j, b] of content.entries()) {
+        const k = `${key}-${j}`
+        if (b.type === 'thinking' && (b as { thinking?: string }).thinking) items.push({ kind: 'thinking', key: k, text: String((b as { thinking: string }).thinking), active: false })
+        else if (b.type === 'text' && (b as { text?: string }).text) items.push({ kind: 'text', key: k, text: String((b as { text: string }).text), streaming: false })
+        else if (b.type === 'tool_use') {
+          const u = b as { id: string; name: string; input: Record<string, unknown> }
+          const item: Extract<Item, { kind: 'tool' }> = { kind: 'tool', key: k, id: u.id, name: u.name, input: u.input ?? {} }
+          tools.set(u.id, item)
+          items.push(item)
+        }
+      }
+    } else if (ev.type === 'control_response') {
+      const allowed = ev.response?.response?.allowed
+      if (typeof allowed === 'boolean') items.push({ kind: 'decision', key, allowed })
+      // A denied call never gets a result; show it as cancelled instead of running.
+      const t = ev.response?.tool_use_id ? tools.get(ev.response.tool_use_id) : undefined
+      if (allowed === false && t && !t.result) t.result = { text: 'Denied', error: true }
+    }
+  })
+  // The assistant message still streaming.
+  const blocks = new Map<number, { type: string; text: string }>()
+  for (const ev of partial) {
+    const e = ev.event
+    if (!e || e.index == null) continue
+    if (e.type === 'content_block_start') blocks.set(e.index, { type: e.content_block?.type ?? 'text', text: '' })
+    else if (e.type === 'content_block_delta') {
+      const b = blocks.get(e.index) ?? { type: e.delta?.type === 'thinking_delta' ? 'thinking' : 'text', text: '' }
+      b.text += e.delta?.text ?? e.delta?.thinking ?? ''
+      blocks.set(e.index, b)
+    }
+  }
+  const order = [...blocks.keys()].sort((a, b) => a - b)
+  for (const [n, idx] of order.entries()) {
+    const b = blocks.get(idx)!
+    const last = n === order.length - 1
+    if (b.type === 'thinking' && b.text) items.push({ kind: 'thinking', key: `partial-${idx}`, text: b.text, active: last })
+    else if (b.type === 'text' && b.text) items.push({ kind: 'text', key: `partial-${idx}`, text: b.text, streaming: last })
+  }
+  return items
+}
+
+// ----- Pieces -----
+
+/** Paths inside the project are shown relative to it. */
+function relativize(text: string, cwd: string) {
+  return cwd && cwd !== '/' ? text.split(cwd.replace(/\/+$/, '') + '/').join('') : text
+}
+
+function ToolCard({ item, cwd }: { item: Extract<Item, { kind: 'tool' }>; cwd: string }) {
+  const [open, setOpen] = useState(false)
+  const summary = relativize(toolSummary(item.name, item.input), cwd)
+  const running = !item.result
+  return (
+    <div className="rounded-lg border border-line bg-surface/60 text-sm">
+      <button type="button" onClick={() => setOpen((o) => !o)} className="flex w-full items-center gap-2 px-3 py-2 text-left">
+        <ChevronIcon className={`size-3.5 shrink-0 text-faint transition-transform ${open ? 'rotate-90' : ''}`} />
+        <span className="shrink-0 font-medium text-muted">{item.name}</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-xs text-faint">{summary}</span>
+        {running ? (
+          <span className="size-2 shrink-0 animate-pulse rounded-full bg-accent" title="Running" />
+        ) : item.result?.error ? (
+          <XIcon className="size-4 shrink-0 text-danger" />
+        ) : (
+          <CheckIcon className="size-4 shrink-0 text-success" />
+        )}
+      </button>
+      {open && (
+        <div className="space-y-2 border-t border-line px-3 py-2">
+          <pre className="max-h-60 overflow-auto rounded bg-bg/60 p-2 font-mono text-xs whitespace-pre-wrap text-muted">{JSON.stringify(item.input, null, 2)}</pre>
+          {item.result && (
+            <pre className={`max-h-80 overflow-auto rounded bg-bg/60 p-2 font-mono text-xs whitespace-pre-wrap ${item.result.error ? 'text-danger' : 'text-fg'}`}>
+              {item.result.text || '(no output)'}
+            </pre>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ApprovalCard({ req, onDecide, busy, cwd }: { req: WorkEvent; onDecide: (allowed: boolean) => void; busy: boolean; cwd: string }) {
+  const r = req.request ?? {}
+  const input = r.input ?? {}
+  const command = typeof input.command === 'string' ? input.command : null
+  const file = typeof input.file_path === 'string' ? input.file_path : null
+  const oldStr = typeof input.old_string === 'string' ? input.old_string : null
+  const newStr = typeof input.new_string === 'string' ? input.new_string : typeof input.content === 'string' ? input.content : null
+  return (
+    <div className="rounded-xl border border-warning/60 bg-warning/5 p-3 text-sm">
+      <div className="mb-2 font-medium">
+        qt-code wants to use <span className="font-mono">{r.tool_name ?? 'a tool'}</span>
+      </div>
+      {command && <pre className="mb-2 overflow-auto rounded bg-bg/70 p-2 font-mono text-xs whitespace-pre-wrap">{command}</pre>}
+      {file && <div className="mb-1 truncate font-mono text-xs text-muted" title={file}>{relativize(file, cwd)}</div>}
+      {oldStr != null && (
+        <pre className="mb-1 max-h-48 overflow-auto rounded bg-danger/10 p-2 font-mono text-xs whitespace-pre-wrap text-danger">{oldStr}</pre>
+      )}
+      {newStr != null && <pre className="mb-2 max-h-64 overflow-auto rounded bg-success/10 p-2 font-mono text-xs whitespace-pre-wrap text-success">{newStr}</pre>}
+      {!command && !file && <pre className="mb-2 max-h-48 overflow-auto rounded bg-bg/70 p-2 font-mono text-xs whitespace-pre-wrap">{JSON.stringify(input, null, 2)}</pre>}
+      <div className="flex gap-2">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => onDecide(true)}
+          className="rounded-lg bg-accent-strong px-4 py-1.5 text-sm font-medium text-accent-fg hover:bg-accent disabled:opacity-50"
+        >
+          Approve
+        </button>
+        <button type="button" disabled={busy} onClick={() => onDecide(false)} className="rounded-lg border border-line px-4 py-1.5 text-sm hover:bg-surface-2 disabled:opacity-50">
+          Deny
+        </button>
+      </div>
+    </div>
+  )
+}
+
+interface PendingImage {
+  name: string
+  mime: string
+  data: string
+  url: string
+}
+
+const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
+
+function readImage(file: File): Promise<PendingImage> {
+  return new Promise((resolve, reject) => {
+    if (!IMAGE_TYPES.includes(file.type)) return reject(new Error('Images must be PNG, JPEG, GIF or WebP.'))
+    if (file.size > 10 * 1024 * 1024) return reject(new Error(`${file.name} is over 10 MB.`))
+    const fr = new FileReader()
+    fr.onload = () => {
+      const url = String(fr.result)
+      resolve({ name: file.name, mime: file.type, data: url.slice(url.indexOf(',') + 1), url })
+    }
+    fr.onerror = () => reject(new Error(`Couldn't read ${file.name}.`))
+    fr.readAsDataURL(file)
+  })
+}
+
+function Composer({ disabled, onSend }: { disabled: boolean; onSend: (text: string, images: PendingImage[]) => Promise<void> }) {
+  const [text, setText] = useState('')
+  const [images, setImages] = useState<PendingImage[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  const add = async (files: File[]) => {
+    setError(null)
+    try {
+      const read = await Promise.all(files.filter((f) => f.type.startsWith('image/')).map(readImage))
+      setImages((cur) => {
+        const next = [...cur, ...read]
+        if (next.length > 4) setError('At most 4 images per message.')
+        return next.slice(0, 4)
+      })
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+  const send = async () => {
+    if (busy || disabled || (!text.trim() && images.length === 0)) return
+    setBusy(true)
+    setError(null)
+    try {
+      await onSend(text, images)
+      setText('')
+      setImages([])
+    } catch (e) {
+      setError((e as Error).message)
+    }
+    setBusy(false)
+  }
+  const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    const touch = window.matchMedia('(pointer: coarse)').matches
+    if (e.key === 'Enter' && !e.shiftKey && !touch && !e.nativeEvent.isComposing) {
+      e.preventDefault()
+      void send()
+    }
+  }
+  const onPaste = (e: ClipboardEvent) => {
+    const files = [...e.clipboardData.files]
+    if (files.some((f) => f.type.startsWith('image/'))) {
+      e.preventDefault()
+      void add(files)
+    }
+  }
+  return (
+    <div className="border-t border-line bg-bg p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+      {images.length > 0 && (
+        <div className="mb-2 flex flex-wrap gap-2">
+          {images.map((im, i) => (
+            <div key={i} className="relative">
+              <img src={im.url} alt={im.name} className="size-16 rounded-lg border border-line object-cover" />
+              <button
+                type="button"
+                onClick={() => setImages((cur) => cur.filter((_, j) => j !== i))}
+                className="absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full bg-surface-3 text-fg"
+                aria-label={`Remove ${im.name}`}
+              >
+                <XIcon className="size-3" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      {error && <p className="mb-2 text-sm text-danger">{error}</p>}
+      <div className="flex items-end gap-2 rounded-2xl border border-line bg-surface px-2 py-1.5 focus-within:border-accent/60">
+        <button
+          type="button"
+          onClick={() => fileRef.current?.click()}
+          disabled={disabled}
+          className="grid size-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface-2 hover:text-fg disabled:opacity-40"
+          aria-label="Attach images"
+          title="Attach images"
+        >
+          <PaperclipIcon />
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept={IMAGE_TYPES.join(',')}
+          multiple
+          hidden
+          onChange={(e) => {
+            void add([...(e.target.files ?? [])])
+            e.target.value = ''
+          }}
+        />
+        <textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={onKey}
+          onPaste={onPaste}
+          disabled={disabled}
+          rows={1}
+          placeholder={disabled ? 'This session has ended' : 'Message qt-code…'}
+          className="max-h-48 min-h-9 flex-1 resize-none bg-transparent py-2 text-[15px] outline-none placeholder:text-faint disabled:opacity-50"
+          style={{ fieldSizing: 'content' } as React.CSSProperties}
+        />
+        <button
+          type="button"
+          onClick={() => void send()}
+          disabled={disabled || busy || (!text.trim() && images.length === 0)}
+          className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent-strong text-accent-fg hover:bg-accent disabled:bg-surface-2 disabled:text-faint"
+          aria-label="Send"
+        >
+          <SendIcon />
+        </button>
+      </div>
+      <p className="mt-1.5 hidden text-xs text-faint md:block">Runs in your terminal session. Slash commands like /compress work too.</p>
+    </div>
+  )
+}
+
+// ----- Session view -----
+
+function SessionView({ id, onBack, onDeleted }: { id: string; onBack: () => void; onDeleted: () => void }) {
+  const [detail, setDetail] = useState<Detail | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const scroller = useRef<HTMLDivElement>(null)
+  const stick = useRef(true)
+
+  const load = useCallback(async () => {
+    try {
+      setDetail(await api<Detail>(`/api/work/sessions/${encodeURIComponent(id)}`))
+      setError(null)
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }, [id])
+
+  useEffect(() => {
+    setDetail(null)
+    stick.current = true
+    void load()
+    const es = new EventSource(`/api/work/sessions/${encodeURIComponent(id)}/stream`)
+    let first = true
+    es.addEventListener('open', () => {
+      // After a reconnect, re-read so nothing missed while offline is lost.
+      if (!first) void load()
+      first = false
+    })
+    es.addEventListener('status', (m) => {
+      const s = JSON.parse((m as MessageEvent).data) as { status: Status; connected: boolean }
+      setDetail((d) => (d ? { ...d, session: { ...d.session, status: s.status, connected: s.connected } } : d))
+    })
+    es.addEventListener('requests', (m) => {
+      const { open } = JSON.parse((m as MessageEvent).data) as { open: string[] }
+      setDetail((d) => (d ? { ...d, open: d.open.filter((o) => open.includes(o.request_id ?? '')) } : d))
+    })
+    es.addEventListener('event', (m) => {
+      const ev = JSON.parse((m as MessageEvent).data) as WorkEvent
+      setDetail((d) => {
+        if (!d) return d
+        if (ev.type === 'stream_event') {
+          const t = ev.event?.type
+          if (t === 'message_start') return { ...d, partial: [ev] }
+          if (t === 'message_stop') return { ...d, partial: [] }
+          return { ...d, partial: [...d.partial, ev] }
+        }
+        const next = { ...d, events: [...d.events, ev] }
+        if (ev.type === 'assistant') next.partial = []
+        if (ev.type === 'control_request') next.open = [...d.open, ev]
+        if (ev.type === 'control_response') next.open = d.open.filter((o) => o.request_id !== ev.response?.request_id)
+        if (ev.type === 'user' && !d.session.title) void load()
+        return next
+      })
+    })
+    return () => es.close()
+  }, [id, load])
+
+  const items = useMemo(() => (detail ? buildItems(detail.events, detail.partial) : []), [detail])
+
+  // Keep following new output unless the reader scrolled up.
+  useEffect(() => {
+    const el = scroller.current
+    if (el && stick.current) el.scrollTop = el.scrollHeight
+  }, [items, detail?.open.length])
+
+  const send = async (text: string, images: PendingImage[]) => {
+    await api(`/api/work/sessions/${encodeURIComponent(id)}/submit`, {
+      body: { text, images: images.map(({ name, mime, data }) => ({ name, mime, data })) },
+    })
+    stick.current = true
+  }
+  const decide = async (requestId: string, allowed: boolean) => {
+    setBusy(true)
+    try {
+      await api(`/api/work/sessions/${encodeURIComponent(id)}/confirm`, { body: { requestId, allowed } })
+      setDetail((d) => (d ? { ...d, open: d.open.filter((o) => o.request_id !== requestId) } : d))
+    } catch (e) {
+      setError((e as Error).message)
+      void load()
+    }
+    setBusy(false)
+  }
+  const remove = async () => {
+    if (!window.confirm('Delete this session from qt-work? This only removes the history here.')) return
+    try {
+      await api(`/api/work/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' })
+      onDeleted()
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
+  if (!detail) {
+    return (
+      <div className="grid flex-1 place-items-center p-6 text-sm text-faint">
+        {error ? (
+          <div className="text-center">
+            <p className="text-danger">{error}</p>
+            <button type="button" onClick={onBack} className="mt-2 text-accent hover:underline">
+              Back to sessions
+            </button>
+          </div>
+        ) : (
+          'Loading…'
+        )}
+      </div>
+    )
+  }
+  const s = detail.session
+  const ended = s.status === 'ended'
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <header className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2">
+        <button type="button" onClick={onBack} className="grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface md:hidden" aria-label="Back">
+          <ChevronIcon className="size-4 rotate-180" />
+        </button>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-medium">{s.title || 'New session'}</div>
+          <div className="truncate font-mono text-xs text-faint" title={`${s.hostname}:${s.cwd}`}>
+            {s.hostname} · {s.cwd}
+          </div>
+        </div>
+        <StatusPill status={s.status} connected={s.connected} />
+        {ended && (
+          <button type="button" onClick={() => void remove()} className="grid size-8 place-items-center rounded-lg text-faint hover:bg-surface hover:text-danger" aria-label="Delete session" title="Delete">
+            <TrashIcon className="size-4" />
+          </button>
+        )}
+      </header>
+      <div
+        ref={scroller}
+        onScroll={(e) => {
+          const el = e.currentTarget
+          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+        }}
+        className="min-h-0 flex-1 overflow-y-auto"
+      >
+        <div className="mx-auto w-full max-w-3xl space-y-3 px-4 py-4">
+          {detail.truncated && <p className="text-center text-xs text-faint">Older events are not shown.</p>}
+          {items.length === 0 && (
+            <p className="py-10 text-center text-sm text-muted">
+              {ended ? 'This session ended without any messages.' : 'Connected. Send a message to start, or type in the terminal.'}
+            </p>
+          )}
+          {items.map((it) => {
+            switch (it.kind) {
+              case 'user':
+                return (
+                  <div key={it.key} className="flex justify-end">
+                    <div className="max-w-[85%] rounded-2xl bg-surface-2 px-3.5 py-2 text-[15px] whitespace-pre-wrap">
+                      {it.text}
+                      {it.images > 0 && (
+                        <div className={`${it.text ? 'mt-1' : ''} text-xs text-muted`}>
+                          📎 {it.images} image{it.images === 1 ? '' : 's'}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )
+              case 'thinking':
+                return <ThinkingPanel key={it.key} reasoning={it.text} active={it.active} />
+              case 'text':
+                return <Markdown key={it.key} text={it.text} className={it.streaming ? 'streaming' : ''} />
+              case 'tool':
+                return <ToolCard key={it.key} item={it} cwd={s.cwd} />
+              case 'decision':
+                return (
+                  <div key={it.key} className="text-center text-xs text-faint">
+                    {it.allowed ? '✓ Approved' : '✕ Denied'}
+                  </div>
+                )
+            }
+          })}
+          {detail.open.map((req) => (
+            <ApprovalCard key={req.request_id} req={req} busy={busy} cwd={s.cwd} onDecide={(allowed) => void decide(req.request_id!, allowed)} />
+          ))}
+          {error && <p className="text-center text-sm text-danger">{error}</p>}
+        </div>
+      </div>
+      <Composer disabled={ended} onSend={send} />
+    </div>
+  )
+}
+
+// ----- Page -----
+
+function EmptyHelp({ children }: { children?: ReactNode }) {
+  return (
+    <div className="mx-auto max-w-md p-6 text-sm text-muted">
+      {children}
+      <p className="mb-3 text-fg">In a qt-code session on your computer, type:</p>
+      <pre className="mb-3 rounded-lg border border-line bg-surface p-3 font-mono text-[13px] text-fg">/remote-control</pre>
+      <p className="mb-3">It shows up here. Follow it live, send messages and images, and approve commands from any device.</p>
+      <p className="text-faint">
+        Not installed yet? <span className="font-mono">curl -fsSL {window.location.origin}/install.sh | bash</span>
+      </p>
+    </div>
+  )
+}
+
+export default function WorkPage({ user, initialId }: { user: CurrentUser; initialId: string | null }) {
+  const [sessions, setSessions] = useState<SessionInfo[] | null>(null)
+  const [selected, setSelected] = useState<string | null>(initialId)
+
+  const loadList = useCallback(async () => {
+    try {
+      setSessions(await api<SessionInfo[]>('/api/work/sessions'))
+    } catch {
+      // keep the last list
+    }
+  }, [])
+  useEffect(() => {
+    void loadList()
+    const t = setInterval(() => void loadList(), 5000)
+    return () => clearInterval(t)
+  }, [loadList])
+
+  useEffect(() => {
+    const onPop = () => setSelected(/^\/work\/([^/]+)/.exec(window.location.pathname)?.[1] ?? null)
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+  const open = (id: string | null) => {
+    setSelected(id)
+    window.history.pushState(null, '', id ? `/work/${id}` : '/work')
+  }
+
+  useEffect(() => {
+    const s = sessions?.find((x) => x.id === selected)
+    document.title = s ? `${s.title || 'Session'} · qt-work` : 'qt-work'
+  }, [sessions, selected])
+
+  const live = sessions?.filter((s) => s.status !== 'ended') ?? []
+  const ended = sessions?.filter((s) => s.status === 'ended') ?? []
+
+  const row = (s: SessionInfo) => (
+    <button
+      key={s.id}
+      type="button"
+      onClick={() => open(s.id)}
+      className={`flex w-full flex-col gap-0.5 rounded-lg px-2.5 py-2 text-left hover:bg-surface ${selected === s.id ? 'bg-surface' : ''}`}
+    >
+      <div className="flex items-center gap-2">
+        <span className="min-w-0 flex-1 truncate text-sm">{s.title || 'New session'}</span>
+        {s.status === 'waiting' && <span className="size-2 shrink-0 rounded-full bg-warning" title="Needs approval" />}
+        {s.status === 'working' && s.connected && <span className="size-2 shrink-0 animate-pulse rounded-full bg-accent" title="Working" />}
+      </div>
+      <div className="truncate text-xs text-faint">
+        {s.hostname} · {basename(s.cwd)} · {ago(s.lastSeenAt)}
+      </div>
+    </button>
+  )
+
+  return (
+    <div className="flex h-full bg-bg text-fg">
+      <aside className={`${selected ? 'hidden md:flex' : 'flex'} w-full shrink-0 flex-col border-r border-line bg-sidebar md:w-72`}>
+        <div className="flex items-center gap-2 border-b border-line px-3 py-3">
+          <a href="/" className="grid size-8 place-items-center rounded-lg text-muted hover:bg-surface" aria-label="Back to chat" title="Back to chat">
+            <ChevronIcon className="size-4 rotate-180" />
+          </a>
+          <TerminalIcon className="size-5 text-accent" />
+          <h1 className="font-semibold">qt-work</h1>
+          <span className="ml-auto truncate text-xs text-faint">{user.name || user.email}</span>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto p-2">
+          {sessions === null ? (
+            <p className="p-3 text-sm text-faint">Loading…</p>
+          ) : sessions.length === 0 ? (
+            <div className="md:hidden">
+              <EmptyHelp />
+            </div>
+          ) : (
+            <>
+              {live.length > 0 && <div className="px-2.5 pt-1 pb-1 text-xs font-medium tracking-wide text-faint uppercase">Running</div>}
+              {live.map(row)}
+              {ended.length > 0 && <div className="px-2.5 pt-3 pb-1 text-xs font-medium tracking-wide text-faint uppercase">Ended</div>}
+              {ended.map(row)}
+            </>
+          )}
+        </div>
+      </aside>
+      <main className={`${selected ? 'flex' : 'hidden md:flex'} min-w-0 flex-1`}>
+        {selected ? (
+          <SessionView
+            key={selected}
+            id={selected}
+            onBack={() => open(null)}
+            onDeleted={() => {
+              open(null)
+              void loadList()
+            }}
+          />
+        ) : (
+          <div className="flex-1 overflow-y-auto">
+            <EmptyHelp>{sessions && sessions.length > 0 && <p className="mb-4 text-fg">Pick a session on the left, or start a new one.</p>}</EmptyHelp>
+          </div>
+        )}
+      </main>
+    </div>
+  )
+}

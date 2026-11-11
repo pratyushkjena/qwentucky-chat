@@ -128,7 +128,7 @@ const TOKENS: Series[] = [
   { key: 'completionTokens', label: 'Output', color: 'var(--series-2)' },
 ]
 const one = (key: string, label: string): Series[] => [{ key, label, color: 'var(--series-1)' }]
-const SOURCE_LABEL: Record<string, string> = { chat: 'Chat (app)', api: 'API keys (/v1)', runner: 'Runner' }
+const SOURCE_LABEL: Record<string, string> = { chat: 'Chat (app)', api: 'API keys (/v1)', agent: 'Coding agents (qt-code)', runner: 'Runner' }
 const RANGES = [
   [7, '7 days'],
   [30, '30 days'],

@@ -3,6 +3,8 @@
 //   GET/POST /api/me/keys, DELETE /api/me/keys/:id     manage your keys (signed in)
 //   GET /v1/models, POST /v1/chat/completions, POST /v1/completions
 //        -> the model server, with `Authorization: Bearer qt-...` (a personal key). Usage is logged per user.
+//        Coding agents (qt-code sends X-QT-Client) are logged as source 'agent' and pass a concurrency gate
+//        (server/agentGate.ts).
 //
 // The model server's own key (MODEL_API_KEY) is still accepted on /v1 as a legacy key, attributed to the first
 // admin, so clients set up before personal keys keep working. Create a personal key and switch to it.
@@ -16,6 +18,7 @@ import { db, schema } from '../db/index.ts'
 import { jsonError, resolveModel } from '../model.ts'
 import { audit } from './accounts.ts'
 import { meterStream, prepareModelRequest, recordUsage } from '../usage.ts'
+import { acquireAgentSlot, isAgentRequest } from '../agentGate.ts'
 
 const { apiKeys, user } = schema
 const MAX_KEYS = 20
@@ -34,18 +37,24 @@ apiKeyRoutes.get('/api/me/keys', (c) => {
   return c.json(rows.map((k) => ({ id: k.id, name: k.name, prefix: k.prefix, createdAt: k.createdAt.getTime(), lastUsedAt: k.lastUsedAt?.getTime() ?? null })))
 })
 
+/** Make a personal key. The full key is returned once; only its hash is stored. */
+export function createApiKey(userId: string, name: string): { id: string; key: string; prefix: string } | { error: string } {
+  const count = db.select({ id: apiKeys.id }).from(apiKeys).where(and(eq(apiKeys.userId, userId), isNull(apiKeys.revokedAt))).all().length
+  if (count >= MAX_KEYS) return { error: `You can have at most ${MAX_KEYS} keys. Revoke one under Account → API keys first.` }
+  const key = `qt-${randomToken(24)}`
+  const id = randomToken(9)
+  db.insert(apiKeys).values({ id, userId, name, hash: sha256(key), prefix: key.slice(0, 7) }).run()
+  return { id, key, prefix: key.slice(0, 7) }
+}
+
 apiKeyRoutes.post('/api/me/keys', async (c) => {
   const u = c.get('user')!
   const body = (await c.req.json().catch(() => ({}))) as { name?: string }
   const name = String(body.name ?? '').trim().slice(0, 60) || 'API key'
-  const count = db.select({ id: apiKeys.id }).from(apiKeys).where(and(eq(apiKeys.userId, u.id), isNull(apiKeys.revokedAt))).all().length
-  if (count >= MAX_KEYS) return jsonError(400, 'upstream', `You can have at most ${MAX_KEYS} keys. Revoke one first.`)
-  const key = `qt-${randomToken(24)}`
-  const id = randomToken(9)
-  db.insert(apiKeys).values({ id, userId: u.id, name, hash: sha256(key), prefix: key.slice(0, 7) }).run()
-  audit(u.id, 'apikey.create', id, { name }, c.req.raw)
-  // The full key is shown once; only its hash is stored.
-  return c.json({ id, name, key, prefix: key.slice(0, 7) })
+  const created = createApiKey(u.id, name)
+  if ('error' in created) return jsonError(400, 'upstream', created.error)
+  audit(u.id, 'apikey.create', created.id, { name }, c.req.raw)
+  return c.json({ id: created.id, name, key: created.key, prefix: created.prefix })
 })
 
 apiKeyRoutes.delete('/api/me/keys/:id', (c) => {
@@ -66,7 +75,7 @@ const openaiError = (status: number, message: string, type = 'invalid_request_er
   new Response(JSON.stringify({ error: { message, type, code: status } }), { status, headers: { 'Content-Type': 'application/json' } })
 
 /** user id for a bearer key, or null. */
-function authenticate(header: string | undefined): { userId: string; keyId: string | null } | null {
+export function authenticate(header: string | undefined): { userId: string; keyId: string | null } | null {
   const token = /^Bearer\s+(\S+)$/i.exec(header ?? '')?.[1]
   if (!token) return null
   if (token.startsWith('qt-')) {
@@ -114,6 +123,19 @@ async function forwardV1(req: Request, subpath: string, who: { userId: string; k
       return openaiError(400, 'Request body must be JSON.')
     }
   }
+  // Coding agents (qt-code etc.) share a capped number of model slots so they can't crowd out chat.
+  const agent = req.method === 'POST' && isAgentRequest(req)
+  let release = () => {}
+  if (agent) {
+    const r = await acquireAgentSlot(who.userId, req.signal)
+    if (!r) {
+      if (req.signal.aborted) return new Response(null, { status: 499 })
+      const res = openaiError(429, 'Too many coding-agent requests are running right now. Retrying shortly.', 'rate_limit_error')
+      res.headers.set('Retry-After', '10')
+      return res
+    }
+    release = r
+  }
   const t0 = performance.now()
   let upstream: Response
   try {
@@ -124,6 +146,7 @@ async function forwardV1(req: Request, subpath: string, who: { userId: string; k
       signal: req.signal,
     })
   } catch {
+    release()
     if (req.signal.aborted) return new Response(null, { status: 499 })
     return openaiError(502, "Can't reach the model server.", 'server_error')
   }
@@ -132,11 +155,23 @@ async function forwardV1(req: Request, subpath: string, who: { userId: string; k
     'Cache-Control': 'no-cache, no-transform',
     'X-Accel-Buffering': 'no',
   })
-  if (!upstream.ok || req.method !== 'POST') return new Response(upstream.body, { status: upstream.status, headers })
-  if (!upstream.body) return new Response(null, { status: upstream.status, headers })
-  const body2 = meterStream(upstream.body, (u) =>
-    recordUsage({ userId: who.userId, apiKeyId: who.keyId, source: 'api', promptTokens: u?.prompt_tokens, completionTokens: u?.completion_tokens, durationMs: performance.now() - t0 }),
-  )
+  if (!upstream.ok || req.method !== 'POST' || !upstream.body) {
+    // Error bodies are small; read them before freeing the slot.
+    const text = upstream.body ? await upstream.text().catch(() => '') : null
+    release()
+    return new Response(text, { status: upstream.status, headers })
+  }
+  const body2 = meterStream(upstream.body, (u) => {
+    release()
+    recordUsage({
+      userId: who.userId,
+      apiKeyId: who.keyId,
+      source: agent ? 'agent' : 'api',
+      promptTokens: u?.prompt_tokens,
+      completionTokens: u?.completion_tokens,
+      durationMs: performance.now() - t0,
+    })
+  })
   return new Response(body2, { status: upstream.status, headers })
 }
 

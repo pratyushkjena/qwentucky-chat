@@ -8,6 +8,7 @@
 //   SESSION_SECRET   random string signing session cookies (alias: BETTER_AUTH_SECRET)
 //   SEARXNG_URL      web search backend (default http://127.0.0.1:8888)
 //   PORT / HOST      where the server listens (default 127.0.0.1:8787)
+//   QT_CODE_RELEASES_DIR  qt-code installer + packages to serve (default ./releases/qwentucky-code)
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -66,6 +67,22 @@ export function modelEnv(): ModelEnv {
   }
 }
 
+/**
+ * Limits for coding-agent traffic on /v1 (qt-code and other agent CLIs), re-read from .env on every call.
+ * The model server has a few parallel slots shared with chat; agents with subagents can fill them all.
+ *   AGENT_MAX_PER_USER   concurrent agent requests per person (default 2)
+ *   AGENT_MAX_TOTAL      concurrent agent requests across everyone (default 3, leaving a slot for chat)
+ *   AGENT_QUEUE_SECONDS  how long a request waits for a free spot before a 429 (default 300)
+ */
+export function agentLimits() {
+  const f = readFileEnv()
+  const num = (name: string, dflt: number) => {
+    const v = Number(pick(f, name))
+    return Number.isFinite(v) && v > 0 ? v : dflt
+  }
+  return { perUser: num('AGENT_MAX_PER_USER', 2), total: num('AGENT_MAX_TOTAL', 3), queueMs: num('AGENT_QUEUE_SECONDS', 300) * 1000 }
+}
+
 /** Settings fixed for the life of the process. */
 function staticConfig() {
   const f = readFileEnv()
@@ -82,6 +99,8 @@ function staticConfig() {
     /** Second place each backup is copied to (ideally another disk or machine); empty = local only. */
     backupCopyDir: pick(f, 'BACKUP_COPY_DIR') ? path.resolve(ROOT, pick(f, 'BACKUP_COPY_DIR')) : '',
     backupCopyKeep: Number(pick(f, 'BACKUP_COPY_KEEP') || 90),
+    /** qt-code releases served at /install.sh and /downloads/qwentucky-code/ (see server/routes/downloads.ts). */
+    qtCodeReleasesDir: path.resolve(ROOT, pick(f, 'QT_CODE_RELEASES_DIR') || 'releases/qwentucky-code'),
     /** Extra origins allowed to call the API with cookies (comma-separated), e.g. the Vite dev server. */
     extraOrigins: pick(f, 'TRUSTED_ORIGINS')
       .split(',')

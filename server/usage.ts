@@ -79,7 +79,7 @@ export const costOf = (promptTokens: number, completionTokens: number, p: { inpu
 
 export function recordUsage(e: {
   userId: string
-  source: 'chat' | 'api' | 'runner'
+  source: 'chat' | 'api' | 'agent' | 'runner'
   promptTokens?: number | null
   completionTokens?: number | null
   durationMs?: number

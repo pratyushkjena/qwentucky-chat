@@ -14,6 +14,9 @@ import { adminRoutes, inviteRoutes } from './routes/accounts.ts'
 import { analyticsRoutes, myUsageRoutes } from './routes/analytics.ts'
 import { apiKeyRoutes, v1Routes } from './routes/apikeys.ts'
 import { chatRoutes } from './routes/chats.ts'
+import { deviceCliRoutes, deviceRoutes } from './routes/device.ts'
+import { downloadRoutes } from './routes/downloads.ts'
+import { workBridgeRoutes, workRoutes } from './routes/work.ts'
 
 export type AppEnv = {
   Variables: {
@@ -60,6 +63,8 @@ export function createApp() {
 
   // Uploads (images inline as base64) can be large; everything else is small.
   app.use('/api/*', bodyLimit({ maxSize: 64 * 1024 * 1024, onError: () => jsonError(413, 'upstream', 'Request too large') }))
+  app.use('/work/bridge/*', bodyLimit({ maxSize: 16 * 1024 * 1024, onError: () => jsonError(413, 'upstream', 'Request too large') }))
+  app.use('/device/*', bodyLimit({ maxSize: 16 * 1024, onError: () => jsonError(413, 'upstream', 'Request too large') }))
   app.use('/v1/*', bodyLimit({ maxSize: 64 * 1024 * 1024, onError: () => jsonError(413, 'upstream', 'Request too large') }))
   app.use('/local/*', bodyLimit({ maxSize: 2 * 1024 * 1024, onError: () => jsonError(413, 'upstream', 'Request too large') }))
 
@@ -92,6 +97,9 @@ export function createApp() {
 
   app.route('/', inviteRoutes)
   app.route('/', v1Routes) // API-key auth, no cookies
+  app.route('/', deviceCliRoutes) // CLI sign-in (qt-code login): public, secret device code
+  app.route('/', downloadRoutes) // qt-code installer and packages: public
+  app.route('/', workBridgeRoutes) // qt-work bridge from `qt --remote`: API-key auth
 
   // Everything below needs a signed-in, enabled account (invite pages excepted).
   const requireUser = createMiddleware<AppEnv>(async (c, next) => {
@@ -107,6 +115,8 @@ export function createApp() {
   app.route('/', chatRoutes)
   app.route('/', generateRoutes)
   app.route('/', apiKeyRoutes)
+  app.route('/', deviceRoutes)
+  app.route('/', workRoutes)
   app.route('/', myUsageRoutes)
   app.route('/', analyticsRoutes)
   app.route('/', adminRoutes)
