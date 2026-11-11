@@ -82,5 +82,7 @@ export function acquireAgentSlot(userId: string, signal: AbortSignal): Promise<(
 
 /** For the admin dashboard / debugging. */
 export function agentGateStats() {
-  return { active: total, waiting: queue.length, perUser: Object.fromEntries(active), limits: agentLimits() }
+  const waitingPerUser: Record<string, number> = {}
+  for (const w of queue) waitingPerUser[w.userId] = (waitingPerUser[w.userId] ?? 0) + 1
+  return { active: total, waiting: queue.length, perUser: Object.fromEntries(active), waitingPerUser, limits: agentLimits() }
 }

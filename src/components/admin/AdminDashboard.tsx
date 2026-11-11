@@ -135,9 +135,11 @@ const RANGES = [
   [90, '90 days'],
   [365, '12 months'],
 ] as const
-type TabId = 'overview' | 'people' | 'billing' | 'invites' | 'settings'
+type TabId = 'overview' | 'active' | 'qtcode' | 'people' | 'billing' | 'invites' | 'settings'
 const TABS: [TabId, string][] = [
   ['overview', 'Overview'],
+  ['active', 'Active now'],
+  ['qtcode', 'qt-code'],
   ['people', 'People'],
   ['billing', 'Billing'],
   ['invites', 'Invites'],
@@ -347,6 +349,496 @@ function OverviewTab({ days, openPerson }: { days: number; openPerson: (id: stri
           </p>
         </Card>
       </div>
+    </div>
+  )
+}
+
+// ----- Shared bits for the live tabs -----
+
+function Avatar({ name, email, size = 32 }: { name: string; email: string; size?: number }) {
+  const label = (name || email || '?').trim()
+  const initials =
+    label
+      .split(/[\s@._-]+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w[0]!.toUpperCase())
+      .join('') || '?'
+  // Stable colour per person, from the chart palette.
+  const hue = [...(email || name)].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) % 360, 7)
+  return (
+    <span
+      className="grid shrink-0 place-items-center rounded-full font-semibold text-white"
+      style={{
+        width: size,
+        height: size,
+        fontSize: size * 0.38,
+        background: `hsl(${hue} 55% 45%)`,
+      }}
+      aria-hidden
+    >
+      {initials}
+    </span>
+  )
+}
+
+function PersonCell({ name, email, onClick }: { name: string; email: string; onClick?: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className="flex min-w-0 items-center gap-2.5 text-left" disabled={!onClick}>
+      <Avatar name={name} email={email} />
+      <span className="min-w-0">
+        <span className="block truncate font-medium">{name || email}</span>
+        <span className="block truncate text-xs text-faint">{email}</span>
+      </span>
+    </button>
+  )
+}
+
+type WorkStatus = 'working' | 'waiting' | 'idle' | 'ended'
+
+function WorkPill({ status, connected }: { status: WorkStatus; connected: boolean }) {
+  const offline = status !== 'ended' && !connected
+  const [label, cls, dot] = offline
+    ? ['Reconnecting', 'border-line text-faint', 'bg-faint']
+    : status === 'waiting'
+      ? ['Needs approval', 'border-warning/50 text-warning', 'bg-warning']
+      : status === 'working'
+        ? ['Working', 'border-accent/50 text-accent', 'animate-pulse bg-accent']
+        : status === 'idle'
+          ? ['Idle', 'border-success/40 text-success', 'bg-success']
+          : ['Ended', 'border-line text-faint', 'bg-faint']
+  return (
+    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap ${cls}`}>
+      <span className={`size-1.5 rounded-full ${dot}`} />
+      {label}
+    </span>
+  )
+}
+
+function Chip({ children, tone = 'muted' }: { children: ReactNode; tone?: 'muted' | 'accent' | 'warning' | 'success' }) {
+  const cls = {
+    muted: 'bg-surface-2 text-muted',
+    accent: 'bg-accent/15 text-accent',
+    warning: 'bg-warning/15 text-warning',
+    success: 'bg-success/15 text-success',
+  }[tone]
+  return <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap ${cls}`}>{children}</span>
+}
+
+const folder = (cwd: string) => cwd.split('/').filter(Boolean).pop() ?? cwd
+
+function Empty({ children }: { children: ReactNode }) {
+  return <p className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-sm text-faint">{children}</p>
+}
+
+// ----- Active now -----
+
+interface ActiveData {
+  at: number
+  windowMinutes: number
+  totals: {
+    workSessionsLive: number
+    workSessionsWaiting: number
+    chatGenerating: number
+    agentRunning: number
+    agentQueued: number
+    peopleActive: number
+  }
+  limits: { perUser: number; total: number; queueMs: number }
+  sessions: {
+    id: string
+    userId: string
+    name: string
+    email: string
+    hostname: string
+    cwd: string
+    model: string | null
+    status: WorkStatus
+    connected: boolean
+    waitingApproval: number
+    createdAt: number
+    lastSeenAt: number
+    endedAt: number | null
+  }[]
+  people: {
+    id: string
+    name: string
+    email: string
+    chatGenerating: number
+    agentRunning: number
+    agentQueued: number
+    workSessions: number
+    requests: Record<string, number>
+    tokens: number
+    lastActiveAt: number | null
+  }[]
+}
+
+function ActiveTab({ openPerson }: { openPerson: (id: string) => void }) {
+  const { data, error, reload } = useLoad<ActiveData>('/api/admin/active')
+  const [, tick] = useState(0)
+  useEffect(() => {
+    const t = setInterval(() => {
+      void reload()
+      tick((n) => n + 1)
+    }, 5000)
+    return () => clearInterval(t)
+  }, [reload])
+  if (error && !data) return <p className="text-sm text-danger">{error}</p>
+  if (!data) return <p className="text-sm text-faint">Loading…</p>
+  const t = data.totals
+  const live = data.sessions.filter((x) => x.status !== 'ended')
+  const recentEnded = data.sessions.filter((x) => x.status === 'ended')
+  const used = Math.min(1, t.agentRunning / Math.max(1, data.limits.total))
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-2 text-xs text-faint">
+        <span className="relative flex size-2">
+          <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-60" />
+          <span className="relative inline-flex size-2 rounded-full bg-success" />
+        </span>
+        Live · refreshes every 5 seconds · updated {ago(data.at)}
+        {error && <span className="text-danger">· {error}</span>}
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat label="People active" value={num(t.peopleActive)} sub={`in the last ${data.windowMinutes} minutes`} />
+        <Stat label="qt-work sessions" value={num(t.workSessionsLive)} sub={t.workSessionsWaiting ? <span className="text-warning">{t.workSessionsWaiting} waiting for approval</span> : 'running now'} />
+        <Stat
+          label="Agents generating"
+          value={`${num(t.agentRunning)} / ${num(data.limits.total)}`}
+          sub={t.agentQueued ? <span className="text-warning">{t.agentQueued} queued</span> : `max ${data.limits.perUser} per person`}
+        />
+        <Stat label="Chat replies" value={num(t.chatGenerating)} sub="being written now" />
+      </div>
+
+      <Card title="Model capacity for coding agents" subtitle="Agent requests share the GPU with chat; extra requests wait in line">
+        <div className="h-2.5 overflow-hidden rounded-full bg-surface-2">
+          <div className={`h-full rounded-full transition-all ${used >= 1 ? 'bg-warning' : 'bg-accent'}`} style={{ width: `${used * 100}%` }} />
+        </div>
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-faint tabular-nums">
+          <span>{num(t.agentRunning)} running</span>
+          <span>{num(t.agentQueued)} queued</span>
+          <span>
+            limit {num(data.limits.total)} at once, {num(data.limits.perUser)} per person
+          </span>
+        </div>
+      </Card>
+
+      <Card title="Coding sessions (qt-work)" subtitle="qt-code terminal sessions with remote control on. Titles and messages stay private to their owner.">
+        {live.length === 0 ? (
+          <Empty>No qt-work sessions running. People start one with /remote-control inside qt-code.</Empty>
+        ) : (
+          <>
+            <ul className="divide-y divide-line md:hidden">
+              {live.map((x) => (
+                <li key={x.id} className="space-y-2 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <div className="min-w-0 flex-1">
+                      <PersonCell name={x.name} email={x.email} onClick={() => openPerson(x.userId)} />
+                    </div>
+                    <WorkPill status={x.status} connected={x.connected} />
+                  </div>
+                  <div className="flex flex-wrap gap-x-3 gap-y-1 pl-10 text-xs text-muted">
+                    <span className="font-mono">{x.hostname}</span>
+                    <span className="truncate font-mono" title={x.cwd}>
+                      {folder(x.cwd)}
+                    </span>
+                    <span className="text-faint">started {ago(x.createdAt)}</span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full min-w-[640px] text-sm">
+                <thead className="text-xs text-faint">
+                  <tr>
+                    <th className="pb-2 text-left font-normal">Person</th>
+                    <th className="pb-2 text-left font-normal">Computer</th>
+                    <th className="pb-2 text-left font-normal">Project</th>
+                    <th className="pb-2 text-left font-normal">Status</th>
+                    <th className="pb-2 text-right font-normal">Started</th>
+                    <th className="pb-2 text-right font-normal">Last activity</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {live.map((x) => (
+                    <tr key={x.id} className="hover:bg-surface/60">
+                      <td className="py-2 pr-3">
+                        <PersonCell name={x.name} email={x.email} onClick={() => openPerson(x.userId)} />
+                      </td>
+                      <td className="py-2 pr-3 font-mono text-xs">{x.hostname}</td>
+                      <td className="max-w-56 py-2 pr-3">
+                        <span className="block truncate font-mono text-xs" title={x.cwd}>
+                          {folder(x.cwd)}
+                        </span>
+                      </td>
+                      <td className="py-2 pr-3">
+                        <WorkPill status={x.status} connected={x.connected} />
+                      </td>
+                      <td className="py-2 text-right text-xs text-muted tabular-nums">{ago(x.createdAt)}</td>
+                      <td className="py-2 text-right text-xs text-muted tabular-nums">{ago(x.lastSeenAt)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+        {recentEnded.length > 0 && (
+          <p className="mt-3 text-xs text-faint">
+            {recentEnded.length} session{recentEnded.length === 1 ? '' : 's'} ended in the last hour.
+          </p>
+        )}
+      </Card>
+
+      <Card title={`Active in the last ${data.windowMinutes} minutes`} subtitle="Anyone chatting, using qt-code or the API, or with the app open">
+        {data.people.length === 0 ? (
+          <Empty>Nobody has been active in the last {data.windowMinutes} minutes.</Empty>
+        ) : (
+          <ul className="divide-y divide-line">
+            {data.people.map((x) => {
+              const reqs = Object.entries(x.requests)
+              return (
+                <li key={x.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2.5">
+                  <div className="min-w-48 flex-1">
+                    <PersonCell name={x.name} email={x.email} onClick={() => openPerson(x.id)} />
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {x.chatGenerating > 0 && (
+                      <Chip tone="accent">
+                        💬 {x.chatGenerating} reply
+                        {x.chatGenerating === 1 ? '' : 's'} writing
+                      </Chip>
+                    )}
+                    {x.agentRunning > 0 && (
+                      <Chip tone="accent">
+                        ⚙ agent generating
+                        {x.agentRunning > 1 ? ` ×${x.agentRunning}` : ''}
+                      </Chip>
+                    )}
+                    {x.agentQueued > 0 && <Chip tone="warning">{x.agentQueued} queued</Chip>}
+                    {x.workSessions > 0 && <Chip tone="success">⇄ {x.workSessions} qt-work</Chip>}
+                    {reqs.map(([src, n]) => (
+                      <Chip key={src}>
+                        {SOURCE_LABEL[src]?.replace(/ \(.*\)/, '') ?? src}: {num(n)}
+                      </Chip>
+                    ))}
+                    {reqs.length === 0 && x.chatGenerating === 0 && x.agentRunning === 0 && x.workSessions === 0 && <Chip>App open</Chip>}
+                  </div>
+                  <div className="ml-auto text-right text-xs text-faint tabular-nums">
+                    {x.tokens > 0 && <div className="text-muted">{compact(x.tokens)} tokens</div>}
+                    <div>{ago(x.lastActiveAt)}</div>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </Card>
+    </div>
+  )
+}
+
+// ----- qt-code -----
+
+interface QtTotals {
+  requests: number
+  promptTokens: number
+  completionTokens: number
+  cost: number
+  people: number
+  remoteSessions: number
+}
+interface QtData {
+  totals: QtTotals
+  previous: QtTotals
+  devicesActive: number
+  devicesUsed: number
+  otherClientRequests: number
+  daily: {
+    day: string
+    requests: number
+    promptTokens: number
+    completionTokens: number
+    people: number
+  }[]
+  devices: {
+    id: string
+    computer: string
+    prefix: string
+    createdAt: number
+    lastUsedAt: number | null
+    revokedAt: number | null
+    userId: string
+    userName: string
+    userEmail: string
+    requests: number
+    tokens: number
+    cost: number
+    live: boolean
+  }[]
+  people: {
+    id: string
+    name: string
+    email: string
+    requests: number
+    promptTokens: number
+    completionTokens: number
+    cost: number
+    lastAt: number
+    devices: number
+    remoteSessions: number
+  }[]
+}
+
+function QtCodeTab({ days, openPerson }: { days: number; openPerson: (id: string) => void }) {
+  const { data, error, reload } = useLoad<QtData>(`/api/admin/qt-code?days=${days}&tz=${tzOffset()}`)
+  useEffect(() => {
+    const t = setInterval(reload, 30_000)
+    return () => clearInterval(t)
+  }, [reload])
+  if (error) return <p className="text-sm text-danger">{error}</p>
+  if (!data) return <p className="text-sm text-faint">Loading…</p>
+  const { totals: t, previous: p } = data
+  const vs = `vs previous ${days === 365 ? '12 months' : `${days} days`}`
+  const daily = data.daily.map((d) => ({
+    key: d.day,
+    values: {
+      promptTokens: d.promptTokens,
+      completionTokens: d.completionTokens,
+    },
+  }))
+  const peopleDaily = data.daily.map((d) => ({
+    key: d.day,
+    values: { people: d.people },
+  }))
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-line bg-sidebar px-4 py-3 text-sm">
+        <span className="font-mono text-accent">&gt;_</span>
+        <span className="text-muted">
+          qt-code is the team&apos;s coding agent. Install: <span className="font-mono text-fg">curl -fsSL {window.location.origin}/install.sh | bash</span>
+        </span>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+        <Stat label="People using qt-code" value={num(t.people)} d={delta(t.people, p.people)} sub={vs} />
+        <Stat label="Paired computers" value={num(data.devicesActive)} sub={`${num(data.devicesUsed)} used in this period`} />
+        <Stat label="Agent requests" value={num(t.requests)} d={delta(t.requests, p.requests)} />
+        <Stat label="Agent tokens" value={compact(t.promptTokens + t.completionTokens)} d={delta(t.promptTokens + t.completionTokens, p.promptTokens + p.completionTokens)} sub={usd(t.cost)} />
+        <Stat label="qt-work sessions" value={num(t.remoteSessions)} d={delta(t.remoteSessions, p.remoteSessions)} sub="remote-controlled" />
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card title="Agent tokens per day" subtitle={`${compact(t.promptTokens + t.completionTokens)} tokens in this period`}>
+          <div className="mb-2">
+            <Legend
+              series={TOKENS}
+              values={{
+                promptTokens: compact(t.promptTokens),
+                completionTokens: compact(t.completionTokens),
+              }}
+            />
+          </div>
+          <BarChart data={daily} series={TOKENS} format={compact} labelOf={dayLabel} />
+        </Card>
+        <Card title="People using qt-code per day">
+          <BarChart data={peopleDaily} series={one('people', 'People')} format={compact} labelOf={dayLabel} />
+        </Card>
+      </div>
+
+      <Card title="Who uses it" subtitle="Coding-agent usage per person in this period, across all their computers">
+        {data.people.length === 0 ? (
+          <Empty>Nobody has used qt-code in this period yet.</Empty>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[640px] text-sm">
+              <thead className="text-xs text-faint">
+                <tr>
+                  <th className="pb-2 text-left font-normal">Person</th>
+                  <th className="pb-2 text-right font-normal">Computers</th>
+                  <th className="pb-2 text-right font-normal">Requests</th>
+                  <th className="pb-2 text-right font-normal">Tokens</th>
+                  <th className="pb-2 text-right font-normal">qt-work</th>
+                  <th className="pb-2 text-right font-normal">Cost</th>
+                  <th className="pb-2 text-right font-normal">Last used</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line tabular-nums">
+                {data.people.map((x) => (
+                  <tr key={x.id} className="hover:bg-surface/60">
+                    <td className="py-2 pr-3">
+                      <PersonCell name={x.name} email={x.email} onClick={() => openPerson(x.id)} />
+                    </td>
+                    <td className="py-2 text-right">{num(x.devices)}</td>
+                    <td className="py-2 text-right">{num(x.requests)}</td>
+                    <td className="py-2 text-right">{compact(x.promptTokens + x.completionTokens)}</td>
+                    <td className="py-2 text-right">{num(x.remoteSessions)}</td>
+                    <td className="py-2 text-right font-medium">{usd(x.cost)}</td>
+                    <td className="py-2 text-right text-xs text-muted">{ago(x.lastAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      <Card
+        title={`Computers (${data.devicesActive})`}
+        subtitle={
+          <>
+            Every computer signed in with <span className="font-mono">qt-code login</span>. Revoke one from the person&apos;s API keys.
+            {data.otherClientRequests > 0 && ` ${num(data.otherClientRequests)} agent requests in this period came from other clients.`}
+          </>
+        }
+      >
+        {data.devices.length === 0 ? (
+          <Empty>No computers paired yet.</Empty>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {data.devices.map((d) => (
+              <div key={d.id} className={`rounded-xl border border-line bg-surface/40 p-3 ${d.revokedAt ? 'opacity-55' : ''}`}>
+                <div className="flex items-start gap-2">
+                  <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-surface-2 font-mono text-xs text-accent">&gt;_</div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate font-mono text-sm font-medium" title={d.computer}>
+                        {d.computer}
+                      </span>
+                      {d.live && <Chip tone="success">⇄ live</Chip>}
+                      {d.revokedAt && <Chip>revoked</Chip>}
+                    </div>
+                    <button type="button" onClick={() => openPerson(d.userId)} className="block max-w-full truncate text-left text-xs text-muted hover:text-fg">
+                      {d.userName || d.userEmail}
+                    </button>
+                  </div>
+                </div>
+                <dl className="mt-3 grid grid-cols-3 gap-2 text-xs tabular-nums">
+                  <div>
+                    <dt className="text-faint">Requests</dt>
+                    <dd className="font-medium">{num(d.requests)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-faint">Tokens</dt>
+                    <dd className="font-medium">{compact(d.tokens)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-faint">Last used</dt>
+                    <dd className="truncate font-medium">{d.lastUsedAt ? ago(d.lastUsedAt) : 'never'}</dd>
+                  </div>
+                </dl>
+                <div className="mt-2 text-[11px] text-faint">
+                  Paired {ago(d.createdAt)} · key {d.prefix}…
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
     </div>
   )
 }
@@ -844,7 +1336,7 @@ export default function AdminDashboard({ user }: { user: CurrentUser }) {
     )
   }
 
-  const showRange = tab === 'overview' || tab === 'people'
+  const showRange = tab === 'overview' || tab === 'people' || tab === 'qtcode'
   return (
     <div className="h-full overflow-y-auto bg-bg">
       <header className="sticky top-0 z-20 border-b border-line bg-bg/90 backdrop-blur">
@@ -869,6 +1361,8 @@ export default function AdminDashboard({ user }: { user: CurrentUser }) {
       </header>
       <main className="mx-auto max-w-7xl px-4 py-5 sm:px-6">
         {tab === 'overview' && <OverviewTab days={days} openPerson={setPerson} />}
+        {tab === 'active' && <ActiveTab openPerson={setPerson} />}
+        {tab === 'qtcode' && <QtCodeTab days={days} openPerson={setPerson} />}
         {tab === 'people' && <PeopleTab days={days} openPerson={setPerson} version={version} />}
         {tab === 'billing' && <BillingTab />}
         {tab === 'invites' && (

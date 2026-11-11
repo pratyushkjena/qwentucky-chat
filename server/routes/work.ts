@@ -21,7 +21,7 @@
 // Completed events (messages, tool results, approvals) are stored in work_events so a phone can reopen a
 // session later; streaming deltas are only relayed live.
 
-import { and, asc, desc, eq, inArray } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, ne, or } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { streamSSE, type SSEStreamingApi } from 'hono/streaming'
 import type { AppEnv } from '../app.ts'
@@ -485,6 +485,52 @@ workRoutes.delete('/api/work/sessions/:id', (c) => {
   live.delete(row.id)
   return c.json({ ok: true })
 })
+
+/**
+ * qt-work sessions that are running, or ended within `endedWithinMs`, with their owners (for the admin dashboard).
+ * Deliberately without titles or events: admins see who is working where, not what they asked.
+ */
+export function workSessionsOverview(endedWithinMs: number) {
+  const since = new Date(Date.now() - endedWithinMs)
+  const rows = db
+    .select({
+      id: workSessions.id,
+      userId: workSessions.userId,
+      name: schema.user.name,
+      email: schema.user.email,
+      hostname: workSessions.hostname,
+      cwd: workSessions.cwd,
+      model: workSessions.model,
+      status: workSessions.status,
+      createdAt: workSessions.createdAt,
+      lastSeenAt: workSessions.lastSeenAt,
+      endedAt: workSessions.endedAt,
+    })
+    .from(workSessions)
+    .innerJoin(schema.user, eq(workSessions.userId, schema.user.id))
+    .where(or(ne(workSessions.status, 'ended'), gte(workSessions.endedAt, since)))
+    .orderBy(desc(workSessions.lastSeenAt))
+    .limit(200)
+    .all()
+  return rows.map((r) => {
+    const l = live.get(r.id)
+    return {
+      id: r.id,
+      userId: r.userId,
+      name: r.name,
+      email: r.email,
+      hostname: r.hostname,
+      cwd: r.cwd,
+      model: r.model,
+      status: (l?.status ?? r.status) as Status,
+      connected: !!l?.bridge,
+      waitingApproval: l?.open.size ?? 0,
+      createdAt: r.createdAt.getTime(),
+      lastSeenAt: r.lastSeenAt.getTime(),
+      endedAt: r.endedAt?.getTime() ?? null,
+    }
+  })
+}
 
 /** On startup: sessions left 'working'/'idle' by a previous process get a grace period for their bridge to return. */
 export function recoverWorkSessions() {

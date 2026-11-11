@@ -51,6 +51,12 @@ const active = new Map<string, Generation>()
 export const activeGeneration = (convId: string) => active.get(convId)
 /** Replies being written right now (for the admin dashboard). */
 export const activeGenerationCount = () => active.size
+/** Replies being written right now, per user id (for the admin dashboard's Active tab). */
+export function activeGenerationsByUser(): Map<string, number> {
+  const m = new Map<string, number>()
+  for (const g of active.values()) m.set(g.userId, (m.get(g.userId) ?? 0) + 1)
+  return m
+}
 
 // ----- Persistence -----
 
