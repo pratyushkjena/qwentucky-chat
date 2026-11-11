@@ -67,3 +67,11 @@ export const ChatBubbleIcon = (p: P) => (
     <path d="M20 11.5a7.5 7.5 0 0 1-11 6.6L4 19.5l1.4-4.6A7.5 7.5 0 1 1 20 11.5Z" />
   </svg>
 )
+
+/** Qwentucky's mark: a planet with an orbit. Solid, so it reads as an avatar. */
+export const OrbitIcon = (p: P) => (
+  <svg {...base(p)} strokeWidth={1.6}>
+    <circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none" />
+    <ellipse cx="12" cy="12" rx="10" ry="4.5" transform="rotate(-25 12 12)" />
+  </svg>
+)

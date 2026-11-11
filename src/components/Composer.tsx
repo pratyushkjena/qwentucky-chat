@@ -8,6 +8,8 @@ import { BrainIcon, CodeIcon, GlobeIcon, PaperclipIcon, SendIcon, StopIcon, XIco
 export interface ComposerHandle {
   focus: () => void
   addFiles: (files: File[]) => void
+  /** Replace the draft (starter prompts) and focus it. */
+  setText: (text: string) => void
 }
 
 interface Props {
@@ -20,6 +22,7 @@ interface Props {
   /** Reason sending is disabled (e.g. the chat no longer fits in the context). */
   blocked?: string
   maxTokens: number
+  placeholder?: string
   onToggleThinking: () => void
   onToggleWebSearch: () => void
   onSend: (text: string, attachments: Attachment[]) => void
@@ -27,7 +30,7 @@ interface Props {
 }
 
 export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
-  { streaming, thinking, webSearch, searchAvailable, python, onTogglePython, blocked, maxTokens, onToggleThinking, onToggleWebSearch, onSend, onStop },
+  { streaming, thinking, webSearch, searchAvailable, python, onTogglePython, blocked, maxTokens, placeholder, onToggleThinking, onToggleWebSearch, onSend, onStop },
   ref,
 ) {
   const [text, setText] = useState('')
@@ -75,7 +78,19 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     ta.current?.focus()
   }
 
-  useImperativeHandle(ref, () => ({ focus: () => ta.current?.focus(), addFiles }))
+  useImperativeHandle(ref, () => ({
+    focus: () => ta.current?.focus(),
+    addFiles,
+    setText: (t: string) => {
+      setText(t)
+      requestAnimationFrame(() => {
+        const el = ta.current
+        if (!el) return
+        el.focus()
+        el.setSelectionRange(t.length, t.length)
+      })
+    },
+  }))
 
   useEffect(() => {
     const el = ta.current
@@ -99,7 +114,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const hasTray = attachments.length > 0 || pending.length > 0
 
   return (
-    <div className="rounded-2xl border border-line bg-surface shadow-lg shadow-black/10 focus-within:border-accent/60">
+    <div className="border border-fg/30 bg-surface/80 shadow-lg shadow-black/20 backdrop-blur-md transition-[border-color,box-shadow] focus-within:border-earth/80 focus-within:shadow-[0_0_0_4px_color-mix(in_srgb,var(--earth)_14%,transparent)]">
       {notice && (
         <div className="flex items-start gap-2 border-b border-line px-4 py-2 text-xs text-warning">
           <span className="flex-1">{notice}</span>
@@ -132,7 +147,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         value={text}
         autoFocus
         rows={1}
-        placeholder="Message qt-chat…"
+        placeholder={placeholder ?? 'Message Qwentucky…'}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -148,7 +163,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             addFiles(files)
           }
         }}
-        className="block max-h-[280px] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] leading-relaxed outline-none placeholder:text-faint"
+        className="block max-h-[280px] w-full resize-none bg-transparent px-4 pt-4 pb-1 text-base leading-relaxed outline-none placeholder:text-faint"
       />
       {overBudget && (
         <div className="px-4 pb-1 text-xs text-danger">
@@ -156,7 +171,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           {formatInt(maxTokens)}. Remove a file or lower max_tokens in Settings.
         </div>
       )}
-      <div className="flex items-center gap-2 px-2.5 pb-2.5">
+      <div className="flex flex-wrap items-center gap-2 px-2.5 pb-2.5">
         <input
           ref={fileInput}
           type="file"
@@ -173,17 +188,17 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           onClick={() => fileInput.current?.click()}
           title="Attach images or documents (or paste / drop them)"
           aria-label="Attach files"
-          className="grid size-8 place-items-center rounded-full text-muted hover:bg-surface-2 hover:text-fg"
+          className="grid size-9 place-items-center rounded-md text-muted hover:bg-surface-2 hover:text-fg"
         >
-          <PaperclipIcon />
+          <PaperclipIcon width={18} height={18} />
         </button>
         <button
           type="button"
           onClick={onToggleThinking}
           aria-pressed={thinking}
           title="Toggle thinking for the next message"
-          className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-            thinking ? 'border-accent/50 bg-accent/15 text-accent' : 'border-line text-faint hover:text-muted'
+          className={`flex h-8 items-center gap-1.5 rounded-md border px-2.5 font-mono text-[11px] tracking-[0.1em] uppercase transition-colors ${
+            thinking ? 'border-earth/45 bg-earth/10 text-earth' : 'border-line text-faint hover:text-muted'
           }`}
         >
           <BrainIcon width={14} height={14} />
@@ -198,8 +213,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               ? 'Let the model search the web and read pages'
               : 'Web search engine (SearXNG) is not running. Run `npm run search:setup`, then restart `npm run dev`.'
           }
-          className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-            webSearch ? 'border-accent/50 bg-accent/15 text-accent' : 'border-line text-faint hover:text-muted'
+          className={`flex h-8 items-center gap-1.5 rounded-md border px-2.5 font-mono text-[11px] tracking-[0.1em] uppercase transition-colors ${
+            webSearch ? 'border-earth/45 bg-earth/10 text-earth' : 'border-line text-faint hover:text-muted'
           }`}
         >
           <GlobeIcon width={14} height={14} />
@@ -211,14 +226,14 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           onClick={onTogglePython}
           aria-pressed={python}
           title="Let the model run Python code (calculations, data analysis, charts) in your browser"
-          className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-            python ? 'border-accent/50 bg-accent/15 text-accent' : 'border-line text-faint hover:text-muted'
+          className={`flex h-8 items-center gap-1.5 rounded-md border px-2.5 font-mono text-[11px] tracking-[0.1em] uppercase transition-colors ${
+            python ? 'border-earth/45 bg-earth/10 text-earth' : 'border-line text-faint hover:text-muted'
           }`}
         >
           <CodeIcon width={14} height={14} />
           Python
         </button>
-        <span className="ml-auto hidden text-[11px] text-faint sm:block">
+        <span className="ml-auto hidden text-[11px] text-faint lg:block">
           <kbd className="font-sans">Enter</kbd> send · <kbd className="font-sans">Shift+Enter</kbd> newline
         </span>
         {streaming ? (
@@ -227,7 +242,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             onClick={onStop}
             title="Stop (Esc)"
             aria-label="Stop generating"
-            className="grid size-8 place-items-center rounded-full bg-fg text-bg hover:opacity-85"
+            className="ml-auto grid size-9 place-items-center rounded-md bg-fg text-bg hover:opacity-85 lg:ml-0"
           >
             <StopIcon width={14} height={14} />
           </button>
@@ -238,7 +253,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             disabled={!canSend}
             title={blocked}
             aria-label="Send"
-            className="grid size-8 place-items-center rounded-full bg-accent-strong text-accent-fg hover:bg-accent disabled:bg-surface-3 disabled:text-faint"
+            className="ml-auto grid size-9 place-items-center rounded-md bg-accent-strong text-accent-fg hover:bg-accent disabled:bg-surface-3 disabled:text-faint lg:ml-0"
           >
             <SendIcon />
           </button>

@@ -5,22 +5,25 @@
 /* Theme tokens. Dark is the default; .light flips them. */
 :root,
 .dark {
-  --bg: #0e0f11;
-  --sidebar: #131417;
-  --surface: #191a1e;
-  --surface-2: #212328;
-  --surface-3: #2a2c33;
-  --border: #2a2c32;
-  --text: #e7e8eb;
-  --muted: #a0a3ad;
-  --faint: #6e717b;
-  --accent: #8f80f7;
-  --accent-strong: #7c6cf0;
-  --accent-fg: #ffffff;
-  --danger: #f0646d;
+  /* Space: black like the night sky, Earth-atmosphere blue for Qwentucky, Mars orange for you. */
+  --bg: #000000;
+  --sidebar: #050505;
+  --surface: #0d0e11;
+  --surface-2: #16181c;
+  --surface-3: #22252b;
+  --border: #23252a;
+  --text: #f2f2f2;
+  --muted: #a3a3a3;
+  --faint: #8a8a8a;
+  --accent: #8cc8ff;
+  --accent-strong: #ffffff;
+  --accent-fg: #000000;
+  --earth: #8cc8ff;
+  --mars: #ff9a5c;
+  --danger: #ff6b72;
   --success: #4cc38a;
   --warning: #e3b457;
-  --code-bg: #121316;
+  --code-bg: #0a0b0d;
   --hl-comment: #7a7f8a;
   --hl-keyword: #ff7b9c;
   --hl-string: #a5d6a7;
@@ -46,9 +49,11 @@
   --text: #1b1c20;
   --muted: #5b5e69;
   --faint: #8a8d97;
-  --accent: #6d5ce8;
-  --accent-strong: #5b49e0;
+  --accent: #1d6fd8;
+  --accent-strong: #111318;
   --accent-fg: #ffffff;
+  --earth: #1d6fd8;
+  --mars: #c2541b;
   --danger: #d83a45;
   --success: #1f9d63;
   --warning: #b07c10;
@@ -81,13 +86,26 @@
   --color-accent: var(--accent);
   --color-accent-strong: var(--accent-strong);
   --color-accent-fg: var(--accent-fg);
+  --color-earth: var(--earth);
+  --color-mars: var(--mars);
   --color-danger: var(--danger);
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-series-1: var(--series-1);
   --color-series-2: var(--series-2);
-  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-sans: 'Barlow', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-display: 'Barlow Condensed', 'Barlow', ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+/* Squarer corners, like hardware panels. */
+@theme {
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --radius-xl: 4px;
+  --radius-2xl: 6px;
+  --radius-3xl: 8px;
 }
 
 html,
@@ -294,5 +312,99 @@ input:not([type='checkbox']):focus-visible {
 @keyframes caret {
   50% {
     opacity: 0;
+  }
+}
+
+/* ---------- Space theme ---------- */
+/* Small mono labels: "TRANSMISSION 01 / 07", "YOU · 14:02". */
+.label-mono {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+/* A faint field of stars, tiled. Only in the dark theme. */
+.starfield {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  /* Two tiles of randomly placed stars (720px and 1110px), so no grid shows. */
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='720' height='720'%3E%3Ccircle cx='460' cy='18' r='0.7' fill='white' fill-opacity='0.51'/%3E%3Ccircle cx='100' cy='74' r='1.1' fill='white' fill-opacity='0.93'/%3E%3Ccircle cx='63' cy='304' r='0.5' fill='white' fill-opacity='0.41'/%3E%3Ccircle cx='168' cy='433' r='0.9' fill='white' fill-opacity='0.48'/%3E%3Ccircle cx='468' cy='392' r='0.6' fill='white' fill-opacity='0.64'/%3E%3Ccircle cx='200' cy='626' r='0.6' fill='white' fill-opacity='0.8'/%3E%3Ccircle cx='245' cy='112' r='0.7' fill='white' fill-opacity='0.42'/%3E%3Ccircle cx='274' cy='258' r='0.7' fill='white' fill-opacity='0.74'/%3E%3Ccircle cx='581' cy='525' r='0.9' fill='white' fill-opacity='0.43'/%3E%3Ccircle cx='664' cy='57' r='0.7' fill='white' fill-opacity='0.89'/%3E%3Ccircle cx='445' cy='620' r='0.9' fill='white' fill-opacity='0.47'/%3E%3Ccircle cx='50' cy='476' r='0.7' fill='white' fill-opacity='0.99'/%3E%3Ccircle cx='616' cy='624' r='0.8' fill='white' fill-opacity='0.53'/%3E%3Ccircle cx='458' cy='263' r='0.7' fill='white' fill-opacity='0.58'/%3E%3Ccircle cx='483' cy='505' r='1.1' fill='white' fill-opacity='0.77'/%3E%3Ccircle cx='439' cy='123' r='1.1' fill='white' fill-opacity='0.51'/%3E%3Ccircle cx='333' cy='194' r='1.1' fill='white' fill-opacity='0.8'/%3E%3Ccircle cx='158' cy='233' r='0.5' fill='white' fill-opacity='0.5'/%3E%3Ccircle cx='23' cy='227' r='0.7' fill='white' fill-opacity='0.39'/%3E%3Ccircle cx='657' cy='408' r='1.1' fill='white' fill-opacity='0.55'/%3E%3Ccircle cx='472' cy='285' r='1.1' fill='white' fill-opacity='0.65'/%3E%3Ccircle cx='191' cy='178' r='0.9' fill='white' fill-opacity='0.7'/%3E%3Ccircle cx='538' cy='308' r='0.9' fill='white' fill-opacity='0.61'/%3E%3Ccircle cx='158' cy='718' r='0.9' fill='white' fill-opacity='0.67'/%3E%3Ccircle cx='544' cy='620' r='0.6' fill='white' fill-opacity='0.76'/%3E%3Ccircle cx='570' cy='304' r='0.5' fill='white' fill-opacity='0.6'/%3E%3Ccircle cx='429' cy='337' r='0.7' fill='white' fill-opacity='0.98'/%3E%3Ccircle cx='620' cy='8' r='1.1' fill='white' fill-opacity='0.42'/%3E%3Ccircle cx='637' cy='541' r='1.1' fill='white' fill-opacity='0.57'/%3E%3Ccircle cx='211' cy='114' r='0.5' fill='white' fill-opacity='0.97'/%3E%3Ccircle cx='631' cy='190' r='0.9' fill='white' fill-opacity='0.85'/%3E%3Ccircle cx='366' cy='77' r='1.1' fill='white' fill-opacity='0.54'/%3E%3Ccircle cx='460' cy='438' r='0.6' fill='white' fill-opacity='0.59'/%3E%3Ccircle cx='116' cy='687' r='0.9' fill='white' fill-opacity='0.95'/%3E%3Ccircle cx='431' cy='352' r='0.5' fill='white' fill-opacity='0.95'/%3E%3Ccircle cx='633' cy='599' r='0.7' fill='white' fill-opacity='0.51'/%3E%3Ccircle cx='173' cy='408' r='0.5' fill='white' fill-opacity='0.41'/%3E%3Ccircle cx='350' cy='50' r='0.9' fill='white' fill-opacity='0.85'/%3E%3Ccircle cx='92' cy='342' r='0.9' fill='white' fill-opacity='0.46'/%3E%3Ccircle cx='380' cy='437' r='0.6' fill='white' fill-opacity='0.95'/%3E%3Ccircle cx='544' cy='497' r='1.1' fill='white' fill-opacity='0.55'/%3E%3Ccircle cx='717' cy='468' r='0.8' fill='white' fill-opacity='0.93'/%3E%3Ccircle cx='325' cy='178' r='0.5' fill='white' fill-opacity='0.57'/%3E%3Ccircle cx='424' cy='166' r='0.6' fill='white' fill-opacity='0.35'/%3E%3Ccircle cx='510' cy='42' r='0.5' fill='white' fill-opacity='0.94'/%3E%3Ccircle cx='619' cy='51' r='0.6' fill='white' fill-opacity='0.53'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1110' height='1110'%3E%3Ccircle cx='539' cy='599' r='1.1' fill='white' fill-opacity='0.96'/%3E%3Ccircle cx='634' cy='525' r='0.8' fill='white' fill-opacity='0.87'/%3E%3Ccircle cx='211' cy='108' r='0.8' fill='white' fill-opacity='0.58'/%3E%3Ccircle cx='456' cy='959' r='0.5' fill='white' fill-opacity='0.79'/%3E%3Ccircle cx='1092' cy='109' r='0.8' fill='white' fill-opacity='0.82'/%3E%3Ccircle cx='889' cy='121' r='0.6' fill='white' fill-opacity='0.47'/%3E%3Ccircle cx='498' cy='468' r='0.7' fill='white' fill-opacity='0.65'/%3E%3Ccircle cx='971' cy='84' r='0.9' fill='white' fill-opacity='0.41'/%3E%3Ccircle cx='724' cy='600' r='0.5' fill='white' fill-opacity='0.98'/%3E%3Ccircle cx='1028' cy='942' r='0.6' fill='white' fill-opacity='0.61'/%3E%3Ccircle cx='534' cy='960' r='0.5' fill='white' fill-opacity='0.46'/%3E%3Ccircle cx='2' cy='433' r='0.8' fill='white' fill-opacity='0.54'/%3E%3Ccircle cx='773' cy='811' r='0.9' fill='white' fill-opacity='0.78'/%3E%3Ccircle cx='540' cy='211' r='0.6' fill='white' fill-opacity='0.98'/%3E%3Ccircle cx='643' cy='602' r='1.1' fill='white' fill-opacity='0.55'/%3E%3Ccircle cx='56' cy='529' r='0.9' fill='white' fill-opacity='0.45'/%3E%3Ccircle cx='1066' cy='89' r='0.6' fill='white' fill-opacity='0.39'/%3E%3Ccircle cx='75' cy='957' r='0.8' fill='white' fill-opacity='0.43'/%3E%3Ccircle cx='988' cy='273' r='0.9' fill='white' fill-opacity='0.38'/%3E%3Ccircle cx='91' cy='730' r='0.9' fill='white' fill-opacity='0.69'/%3E%3Ccircle cx='1038' cy='227' r='1.1' fill='white' fill-opacity='0.55'/%3E%3Ccircle cx='295' cy='145' r='1.1' fill='white' fill-opacity='0.54'/%3E%3C/svg%3E");
+  background-size:
+    720px 720px,
+    1110px 1110px;
+  background-position:
+    0 0,
+    270px 130px;
+  opacity: 0.55;
+}
+.light .starfield,
+.light .space-only {
+  display: none;
+}
+/* The aurora photo glowing dimly along the bottom of a chat, fading out upwards. */
+.horizon-glow {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 340px;
+  width: 100%;
+  object-fit: cover;
+  object-position: 50% 92%;
+  opacity: 0.32;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(to top, #000 15%, transparent 100%);
+  mask-image: linear-gradient(to top, #000 15%, transparent 100%);
+}
+@keyframes qt-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.7);
+  }
+}
+@keyframes qt-shimmer {
+  from {
+    background-position: -240px 0;
+  }
+  to {
+    background-position: 240px 0;
+  }
+}
+.signal-pulse {
+  animation: qt-pulse 1.6s ease-in-out infinite;
+}
+.shimmer-text {
+  background: linear-gradient(90deg, var(--faint) 0%, var(--text) 50%, var(--faint) 100%);
+  background-size: 240px 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: qt-shimmer 2.2s linear infinite;
+}
+/* Home screen photos: crossfade, with a slow zoom on the one showing. */
+.hero-photo {
+  transition:
+    opacity 1.4s ease,
+    transform 13s linear;
+}
+@media (prefers-reduced-motion: reduce) {
+  .signal-pulse,
+  .shimmer-text,
+  .streaming-caret > :last-child::after {
+    animation: none;
+  }
+  .shimmer-text {
+    background: none;
+    color: var(--muted);
+  }
+  .hero-photo {
+    transition: opacity 0.4s ease;
+    transform: none !important;
   }
 }

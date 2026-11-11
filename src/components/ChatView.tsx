@@ -9,6 +9,8 @@ import { Composer, type ComposerHandle } from './Composer'
 import { Message } from './Message'
 import type { ConnectionState } from './Sidebar'
 import { ArrowDownIcon, DownloadIcon, SidebarIcon, TerminalIcon, UploadIcon } from './icons'
+import { MarsTelemetry, TransmissionHero, TransmissionPhotos, useTransmission } from './Space'
+import { AURORA_PHOTO, marsSolDate, missionDate } from '../lib/space'
 
 interface Props {
   conversation: Conversation | null
@@ -89,6 +91,30 @@ function ExportMenu({ conversation, model }: { conversation: Conversation; model
   )
 }
 
+/** The empty chat: NASA photos behind the whole screen, a rotating quote, starter prompts. */
+function EmptyChat({ model, onPick, notice }: { model: string; onPick: (text: string) => void; notice?: React.ReactNode }) {
+  const state = useTransmission()
+  return (
+    <>
+      <TransmissionPhotos index={state.index} />
+      <TransmissionHero state={state} model={model} onPick={onPick} notice={notice} />
+    </>
+  )
+}
+
+/** "WED 11 NOV 2026 · MARS SOL DATE 54,339" at the top of a conversation. */
+function MissionDate({ at }: { at: number }) {
+  return (
+    <div className="label-mono flex items-center gap-3.5 text-faint">
+      <span aria-hidden className="h-px flex-1 bg-line" />
+      <span title="Mars Sol Date counts days on Mars since 29 December 1873.">
+        {missionDate(at)} · MARS SOL DATE {marsSolDate(at).toLocaleString('en-US')}
+      </span>
+      <span aria-hidden className="h-px flex-1 bg-line" />
+    </div>
+  )
+}
+
 export function ChatView(props: Props) {
   const { conversation: conv, streamingMsgId, connection } = props
   const [showSystem, setShowSystem] = useState(false)
@@ -127,10 +153,11 @@ export function ChatView(props: Props) {
   const [dragging, setDragging] = useState(false)
   const dragDepth = useRef(0)
   const hasFiles = (e: React.DragEvent) => e.dataTransfer.types.includes('Files')
+  const empty = messages.length === 0
 
   return (
     <main
-      className="relative flex h-full min-w-0 flex-1 flex-col"
+      className={`relative isolate flex h-full min-w-0 flex-1 flex-col bg-bg ${empty ? 'dark' : ''}`}
       onDragEnter={(e) => {
         if (!hasFiles(e)) return
         e.preventDefault()
@@ -162,7 +189,13 @@ export function ChatView(props: Props) {
           </div>
         </div>
       )}
-      <header className="flex h-13 shrink-0 items-center gap-2 border-b border-line px-3">
+      {!empty && (
+        <>
+          <div aria-hidden className="starfield z-0" />
+          <img src={AURORA_PHOTO} alt="" aria-hidden className="horizon-glow space-only z-0" />
+        </>
+      )}
+      <header className={`relative z-10 flex h-14 shrink-0 items-center gap-2 border-b px-3 ${empty ? 'border-transparent' : 'border-line bg-bg/65 backdrop-blur-md'}`}>
         <button
           type="button"
           onClick={props.onToggleSidebar}
@@ -172,8 +205,10 @@ export function ChatView(props: Props) {
         >
           <SidebarIcon />
         </button>
-        <h1 className="min-w-0 truncate text-sm font-medium">{conv?.title ?? 'New chat'}</h1>
+        <h1 className="min-w-0 truncate font-display text-[17px] font-semibold tracking-[0.12em] uppercase">{conv?.title ?? 'New chat'}</h1>
         <div className="ml-auto flex items-center gap-1">
+          <MarsTelemetry compact className="mr-2 hidden text-muted xl:flex 2xl:hidden" />
+          <MarsTelemetry className="mr-2 hidden text-muted 2xl:flex" />
           {conv && props.usage && (
             <ContextMeter
               usage={props.usage}
@@ -195,7 +230,7 @@ export function ChatView(props: Props) {
             }`}
           >
             <TerminalIcon />
-            <span className="hidden md:inline">System prompt</span>
+            <span className="hidden whitespace-nowrap md:inline">System prompt</span>
             {systemPrompt.trim() && <span className="size-1.5 rounded-full bg-accent" />}
           </button>
           {conv && conv.messages.length > 0 && <ExportMenu conversation={conv} model={props.model} />}
@@ -203,7 +238,7 @@ export function ChatView(props: Props) {
       </header>
 
       {showSystem && (
-        <div className="shrink-0 border-b border-line bg-sidebar px-4 py-3">
+        <div className="relative z-10 shrink-0 border-b border-line bg-sidebar px-4 py-3">
           <div className="mx-auto max-w-3xl">
             <textarea
               autoFocus
@@ -233,23 +268,25 @@ export function ChatView(props: Props) {
         }}
         className="flex-1 overflow-y-auto"
       >
-        {messages.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center px-6 text-center">
-            <div className="mb-4 grid size-12 place-items-center rounded-2xl bg-accent-strong text-xl font-bold text-accent-fg">Q</div>
-            <h2 className="text-2xl font-semibold">How can I help?</h2>
-            <p className="mt-2 font-mono text-xs text-faint">{props.model}</p>
-            {connection.status === 'error' && (
-              <button
-                type="button"
-                onClick={props.onOpenSettings}
-                className="mt-5 rounded-lg border border-danger/40 bg-danger/10 px-4 py-2 text-sm text-danger hover:bg-danger/15"
-              >
-                Server unreachable: {connection.message}. Open Settings
-              </button>
-            )}
-          </div>
+        {empty ? (
+          <EmptyChat
+            model={props.model}
+            onPick={(text) => props.composerRef.current?.setText(text)}
+            notice={
+              connection.status === 'error' ? (
+                <button
+                  type="button"
+                  onClick={props.onOpenSettings}
+                  className="border border-danger/50 bg-black/70 px-4 py-2 text-sm text-danger hover:bg-danger/15"
+                >
+                  Server unreachable: {connection.message}. Open Settings
+                </button>
+              ) : undefined
+            }
+          />
         ) : (
-          <div className="mx-auto max-w-3xl space-y-6 px-4 pt-6 pb-10">
+          <div className="relative z-10 mx-auto max-w-3xl space-y-7 px-4 pt-6 pb-10">
+            {conv && <MissionDate at={conv.createdAt} />}
             {messages.map((m, i) => (
               <Fragment key={m.id}>
               <div className={i < props.summarisedCount ? 'opacity-45' : undefined}>
@@ -293,13 +330,13 @@ export function ChatView(props: Props) {
           type="button"
           onClick={scrollToBottom}
           aria-label="Scroll to bottom"
-          className="absolute bottom-36 left-1/2 grid size-8 -translate-x-1/2 place-items-center rounded-full border border-line bg-surface text-muted shadow-lg hover:text-fg"
+          className="absolute bottom-40 left-1/2 z-20 grid size-9 -translate-x-1/2 place-items-center rounded-full border border-line bg-surface text-muted shadow-lg hover:text-fg"
         >
           <ArrowDownIcon />
         </button>
       )}
 
-      <div className="shrink-0 px-4 pb-4">
+      <div className="relative z-10 shrink-0 px-4 pb-3">
         <div className="mx-auto max-w-3xl">
           {(props.summaryError || props.summarising || (level && level.tone !== 'ok')) && (
             <div
@@ -334,6 +371,7 @@ export function ChatView(props: Props) {
             onTogglePython={props.onTogglePython}
             blocked={contextFull ? 'This chat no longer fits in the context. Summarise it or start a new chat.' : undefined}
             maxTokens={props.maxTokens}
+            placeholder={empty ? 'Ask anything. Aim high.' : 'Reply…'}
             onToggleThinking={props.onToggleThinking}
             onSend={(t, atts) => {
               stick.current = true
@@ -341,6 +379,7 @@ export function ChatView(props: Props) {
             }}
             onStop={props.onStop}
           />
+          <p className="label-mono mt-2.5 text-center text-[10px] tracking-[0.14em] text-faint">Qwentucky can make mistakes · verify before launch</p>
         </div>
       </div>
     </main>

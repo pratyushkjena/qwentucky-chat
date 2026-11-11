@@ -60,7 +60,7 @@ export function ContextMeter({ usage, maxTokens, canSummarise, summarising, summ
             transform="rotate(-90 9 9)"
           />
         </svg>
-        <span className="hidden md:inline">
+        <span className="hidden whitespace-nowrap md:inline">
           {usage.exact ? '' : '~'}
           {k(usage.used)} / {k(budget)}
         </span>

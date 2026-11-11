@@ -6,7 +6,7 @@ import { Markdown } from './Markdown'
 import { AttachmentGallery } from './Attachments'
 import { ThinkingPanel } from './ThinkingPanel'
 import { ToolSteps } from './ToolSteps'
-import { AlertIcon, CheckIcon, CopyIcon, PencilIcon, RefreshIcon } from './icons'
+import { AlertIcon, CheckIcon, CopyIcon, OrbitIcon, PencilIcon, RefreshIcon } from './icons'
 
 interface Props {
   message: ChatMessage
@@ -33,6 +33,19 @@ function ActionButton({ label, onClick, children }: { label: string; onClick: ()
     >
       {children}
     </button>
+  )
+}
+
+const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+
+/** "YOU · 14:02" / "QWENTUCKY · 14:02" above each message. */
+function Byline({ who, at }: { who: 'you' | 'qwentucky'; at: number }) {
+  return (
+    <div className={`label-mono flex items-center gap-2 text-muted ${who === 'you' ? 'justify-end' : ''}`} title={new Date(at).toLocaleString()}>
+      {who === 'qwentucky' && <OrbitIcon width={16} height={16} className="text-earth" />}
+      {who === 'you' ? 'You' : 'Qwentucky'} · {clock(at)}
+      {who === 'you' && <span aria-hidden className="size-1.5 bg-mars" />}
+    </div>
   )
 }
 
@@ -82,7 +95,7 @@ function UserMessage({ message, busy, onEdit, sentImageIds }: Pick<Props, 'messa
 
   if (editing) {
     return (
-      <div className="ml-auto w-full max-w-[85%] rounded-2xl border border-accent/50 bg-surface p-3">
+      <div className="ml-auto w-full max-w-[85%] border border-mars/50 bg-surface p-3">
         {atts.length > 0 && (
           <div className="mb-2">
             <AttachmentGallery attachments={atts} />
@@ -132,13 +145,14 @@ function UserMessage({ message, busy, onEdit, sentImageIds }: Pick<Props, 'messa
 
   return (
     <div className="group flex flex-col items-end gap-2">
+      <Byline who="you" at={message.createdAt} />
       {atts.length > 0 && (
         <div className="max-w-[85%]">
           <AttachmentGallery attachments={atts} sentImageIds={sentImageIds} />
         </div>
       )}
       {message.content && (
-        <div className="max-w-[85%] rounded-2xl rounded-br-md bg-surface-2 px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap">
+        <div className="max-w-[85%] border border-mars/30 bg-mars/[0.07] px-4 py-3 text-[16px] leading-relaxed whitespace-pre-wrap">
           {message.content}
         </div>
       )}
@@ -195,19 +209,21 @@ function AssistantMessage({ message: m, isLast, streaming, busy, maxTokens, onRe
 
   return (
     <div className="group">
+      <div className="mb-3">
+        <Byline who="qwentucky" at={m.createdAt} />
+      </div>
       {showThinking && <ThinkingPanel reasoning={m.reasoning ?? ''} active={thinkingActive} durationMs={m.stats?.reasoningMs} />}
 
       {steps.length > 0 && <ToolSteps steps={steps} />}
 
       {waiting && (
-        <div className="flex gap-1 py-2" aria-label="Waiting for response">
-          {[0, 1, 2].map((i) => (
-            <span key={i} className="size-1.5 animate-bounce rounded-full bg-faint" style={{ animationDelay: `${i * 120}ms` }} />
-          ))}
+        <div role="status" className="label-mono flex items-center gap-2.5 py-2">
+          <span aria-hidden className="signal-pulse size-[7px] rounded-full bg-earth shadow-[0_0_10px_var(--earth)]" />
+          <span className="shimmer-text">Waiting for the model</span>
         </div>
       )}
 
-      {m.content && <Markdown text={m.content} className={`text-[15px] ${streaming ? 'streaming-caret' : ''}`} />}
+      {m.content && <Markdown text={m.content} className={`text-[16px] ${streaming ? 'streaming-caret' : ''}`} />}
 
       {m.error && err && (
         <div className="mt-2 rounded-xl border border-danger/40 bg-danger/10 px-4 py-3 text-sm">

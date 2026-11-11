@@ -192,7 +192,9 @@ export default function App({ user, sessionToken, onUserChanged }: { user: Curre
   const [server, setServer] = useState<ServerConfig | null>(null)
   const [connection, setConnection] = useState<ConnectionState>({ status: 'checking' })
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [sidebarOpen, setSidebarOpen] = useState(true)
+  // Phones start with the chat list closed; it then opens over the chat.
+  const narrow = () => !window.matchMedia('(min-width: 768px)').matches
+  const [sidebarOpen, setSidebarOpen] = useState(() => !narrow())
   const composerRef = useRef<ComposerHandle>(null)
 
   useTheme(settings.theme)
@@ -676,13 +678,22 @@ export default function App({ user, sessionToken, onUserChanged }: { user: Curre
   return (
     <div className="flex h-full overflow-hidden">
       {sidebarOpen && (
+        <>
+        <div aria-hidden className="fixed inset-0 z-30 bg-black/60 md:hidden" onClick={() => setSidebarOpen(false)} />
+        <div className="fixed inset-y-0 left-0 z-40 shrink-0 md:static md:z-auto md:h-full">
         <Sidebar
           conversations={sorted}
           activeId={activeId}
           streamingIds={streamingIds}
           connection={connection}
-          onSelect={select}
-          onNew={newChat}
+          onSelect={(id) => {
+            select(id)
+            if (narrow()) setSidebarOpen(false)
+          }}
+          onNew={() => {
+            newChat()
+            if (narrow()) setSidebarOpen(false)
+          }}
           onRename={(id, title) => updateConv(id, (c) => ({ ...c, title, autoTitle: false }))}
           onDelete={remove}
           onOpenSettings={() => setSettingsOpen(true)}
@@ -693,6 +704,8 @@ export default function App({ user, sessionToken, onUserChanged }: { user: Curre
           unsaved={sync.unsaved}
           onCollapse={() => setSidebarOpen(false)}
         />
+        </div>
+        </>
       )}
       <ChatView
         conversation={active}

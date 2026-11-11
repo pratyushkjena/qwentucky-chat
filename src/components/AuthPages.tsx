@@ -2,31 +2,63 @@
 
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { api, authClient, authErrorMessage, passkeysSupported } from '../lib/auth'
+import { AURORA_PHOTO } from '../lib/space'
+import { MarsTelemetry, PhotoBackdrop } from './Space'
 
 export const inputCls =
-  'w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-accent/70 placeholder:text-faint'
+  'h-11 w-full border border-fg/25 bg-surface/60 px-3 text-[15px] outline-none transition-colors focus:border-earth placeholder:text-faint'
 export const primaryBtn =
-  'w-full rounded-lg bg-accent-strong px-4 py-2 text-sm font-medium text-accent-fg hover:bg-accent disabled:bg-surface-2 disabled:text-faint'
+  'h-12 w-full border-2 border-fg bg-transparent px-4 text-sm font-semibold tracking-[0.24em] text-fg uppercase transition-colors hover:bg-fg hover:text-bg disabled:border-line disabled:text-faint disabled:hover:bg-transparent'
+
+/** Full-screen aurora photo with the wordmark on top; always dark. */
+function SpaceShell({ children, quote = false }: { children: ReactNode; quote?: boolean }) {
+  return (
+    <div className="dark relative isolate flex min-h-full flex-col overflow-y-auto bg-bg text-fg">
+      <div className="fixed inset-0 -z-10">
+        <PhotoBackdrop src={AURORA_PHOTO} alt="" position="50% 100%" />
+      </div>
+      <header className="flex items-center justify-between gap-4 px-5 py-5 sm:px-12">
+        <span className="font-display text-2xl font-semibold tracking-[0.26em]">QWENTUCKY</span>
+        <MarsTelemetry compact className="hidden text-fg/80 sm:flex" />
+      </header>
+      {children}
+      <footer className="mt-auto flex flex-wrap items-end justify-between gap-4 px-5 pt-10 pb-6 sm:px-12">
+        {quote ? (
+          <blockquote className="max-w-xl space-y-2">
+            <p className="font-display text-xl font-medium tracking-[0.04em] uppercase">“Earth is the cradle of humanity, but one cannot live in the cradle forever.”</p>
+            <footer className="label-mono text-fg/80">— Konstantin Tsiolkovsky, 1911</footer>
+          </blockquote>
+        ) : (
+          <span />
+        )}
+        <span className="label-mono text-[10px] text-fg/75">Photo · Aurora australis from the ISS · 13 Apr 2020 · NASA</span>
+      </footer>
+    </div>
+  )
+}
+
+const panelCls = 'w-full max-w-sm border border-fg/20 bg-black/70 p-7 backdrop-blur-md'
 
 export function Card({ title, subtitle, children }: { title: string; subtitle?: ReactNode; children: ReactNode }) {
   return (
-    <div className="grid min-h-full place-items-center overflow-y-auto bg-bg p-4">
-      <div className="w-full max-w-sm rounded-2xl border border-line bg-sidebar p-6 shadow-xl">
-        <div className="mb-5">
-          <div className="text-xs font-semibold tracking-wide text-faint uppercase">qt-chat</div>
-          <h1 className="mt-1 text-xl font-semibold">{title}</h1>
-          {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
+    <SpaceShell>
+      <div className="grid place-items-center px-4 pt-6 sm:pt-12">
+        <div className={panelCls}>
+          <div className="mb-6">
+            <h1 className="font-display text-[26px] leading-tight font-semibold tracking-[0.12em] uppercase">{title}</h1>
+            {subtitle && <p className="mt-2 text-sm text-muted">{subtitle}</p>}
+          </div>
+          {children}
         </div>
-        {children}
       </div>
-    </div>
+    </SpaceShell>
   )
 }
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <label className="block space-y-1.5">
-      <span className="text-sm text-muted">{label}</span>
+    <label className="block space-y-2">
+      <span className="label-mono text-muted">{label}</span>
       {children}
     </label>
   )
@@ -60,31 +92,42 @@ export function LoginPage({ notice }: { notice?: string }) {
   }
 
   return (
-    <Card title="Sign in" subtitle={notice ?? 'Accounts are invite-only. Ask an admin for an invite link.'}>
-      <form onSubmit={submit} className="space-y-4">
-        <Field label="Email">
-          <input className={inputCls} type="email" autoComplete="username" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />
-        </Field>
-        <Field label="Password">
-          <input className={inputCls} type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
-        </Field>
-        <ErrorText text={error} />
-        <button className={primaryBtn} disabled={busy}>
-          {busy ? 'Signing in…' : 'Sign in'}
-        </button>
-        {passkeysSupported() && (
-          <button
-            type="button"
-            onClick={withPasskey}
-            disabled={busy}
-            className="w-full rounded-lg border border-line bg-surface-2 px-4 py-2 text-sm hover:bg-surface-3 disabled:opacity-60"
-          >
-            Sign in with a passkey
+    <SpaceShell quote>
+      <div className="flex w-full flex-wrap items-center justify-between gap-x-14 gap-y-10 px-5 pt-4 sm:px-12 lg:pt-14">
+        <div className="max-w-2xl flex-[1_1_480px] space-y-6">
+          <p className="label-mono text-fg/80">Self-hosted intelligence · for the crew</p>
+          <h1 className="font-display text-[52px] leading-[0.96] font-semibold uppercase sm:text-7xl lg:text-[88px]">The next giant leap starts with a question</h1>
+          <p className="max-w-lg text-lg leading-relaxed text-fg/85">Chat in the browser. Code in your terminal with qt-code. One model, running on our own hardware.</p>
+        </div>
+        <form onSubmit={submit} className={`${panelCls} flex-[0_1_384px] space-y-5`} aria-label="Sign in">
+          <div>
+            <h2 className="font-display text-[26px] font-semibold tracking-[0.14em] uppercase">Sign in</h2>
+            <p className="mt-1.5 text-sm text-muted">{notice ?? 'Accounts are invite-only. Ask an admin for an invite link.'}</p>
+          </div>
+          <Field label="Email">
+            <input className={inputCls} type="email" autoComplete="username" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />
+          </Field>
+          <Field label="Password">
+            <input className={inputCls} type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+          </Field>
+          <ErrorText text={error} />
+          <button className={primaryBtn} disabled={busy}>
+            {busy ? 'Launching…' : 'Launch'}
           </button>
-        )}
-        <p className="text-xs text-faint">Forgot your password? An admin can give you a reset link.</p>
-      </form>
-    </Card>
+          {passkeysSupported() && (
+            <button
+              type="button"
+              onClick={withPasskey}
+              disabled={busy}
+              className="h-11 w-full border border-fg/30 px-4 text-sm transition-colors hover:bg-fg/10 disabled:opacity-60"
+            >
+              Sign in with a passkey
+            </button>
+          )}
+          <p className="text-xs text-muted">Forgot your password? An admin can give you a reset link.</p>
+        </form>
+      </div>
+    </SpaceShell>
   )
 }
 
@@ -114,7 +157,7 @@ export function InvitePage({ token }: { token: string }) {
   if (!info.valid) {
     return (
       <Card title="Invite not valid" subtitle="This link was already used, revoked or has expired. Ask an admin for a new one.">
-        <a href="/" className="text-sm text-accent hover:underline">
+        <a href="/" className="label-mono text-accent hover:underline">
           Go to sign in
         </a>
       </Card>
@@ -139,7 +182,7 @@ export function InvitePage({ token }: { token: string }) {
   }
 
   return (
-    <Card title="Create your account" subtitle={info.role === 'admin' ? 'You have been invited as an admin.' : "You've been invited to qt-chat."}>
+    <Card title="Create your account" subtitle={info.role === 'admin' ? 'You have been invited as an admin.' : "You've been invited to Qwentucky."}>
       <form onSubmit={submit} className="space-y-4">
         <Field label="Name">
           <input className={inputCls} autoComplete="name" required autoFocus value={name} onChange={(e) => setName(e.target.value)} />
@@ -176,7 +219,7 @@ export function ResetPasswordPage({ token }: { token: string | null }) {
   if (!token) {
     return (
       <Card title="Reset link incomplete" subtitle="Open the full link an admin sent you, or ask for a new one.">
-        <a href="/" className="text-sm text-accent hover:underline">
+        <a href="/" className="label-mono text-accent hover:underline">
           Go to sign in
         </a>
       </Card>
@@ -185,7 +228,7 @@ export function ResetPasswordPage({ token }: { token: string | null }) {
   if (done) {
     return (
       <Card title="Password changed" subtitle="You've been signed out of all devices. Sign in with your new password.">
-        <a href="/" className="text-sm text-accent hover:underline">
+        <a href="/" className="label-mono text-accent hover:underline">
           Go to sign in
         </a>
       </Card>

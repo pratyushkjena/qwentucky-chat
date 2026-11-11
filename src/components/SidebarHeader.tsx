@@ -1,5 +1,5 @@
 // Top of the sidebar, shared by chat (/) and qt-work (/work): collapse button, wordmark, a Chat | Code switch,
-// and a large "New" button. Modelled on claude.ai's sidebar.
+// and a large "New" button. Laid out like claude.ai's sidebar, styled like mission hardware.
 
 import type { ReactNode } from 'react'
 import { ChatBubbleIcon, CodeIcon, PlusIcon, SidebarIcon } from './icons'
@@ -15,9 +15,7 @@ function ModeLink({ mode, current, href, label, children }: { mode: AppMode; cur
       aria-current={active ? 'page' : undefined}
       title={label}
       onClick={(e) => active && e.preventDefault()}
-      className={`grid h-8 w-10 place-items-center rounded-lg transition-colors ${
-        active ? 'border border-line bg-surface-2 text-fg shadow-sm' : 'border border-transparent text-muted hover:text-fg'
-      }`}
+      className={`grid h-9 w-10 place-items-center transition-colors ${active ? 'bg-fg text-bg' : 'text-muted hover:bg-surface-2 hover:text-fg'}`}
     >
       {children}
     </a>
@@ -47,13 +45,13 @@ export function SidebarHeader({
             onClick={onCollapse}
             aria-label="Close sidebar"
             title="Close sidebar"
-            className="grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface hover:text-fg"
+            className="grid size-9 shrink-0 place-items-center rounded-md text-muted hover:bg-surface-2 hover:text-fg"
           >
             <SidebarIcon width={20} height={20} />
           </button>
         )}
-        <span className="min-w-0 flex-1 truncate font-serif text-[22px] leading-none font-medium tracking-tight text-fg">Qwentucky</span>
-        <nav className="flex shrink-0 items-center gap-0.5 rounded-xl border border-line bg-surface p-0.5" aria-label="Switch between chat and code">
+        <span className="min-w-0 flex-1 truncate font-display text-[20px] leading-none font-semibold tracking-[0.22em] text-fg">QWENTUCKY</span>
+        <nav className="flex shrink-0 items-center border border-line" aria-label="Switch between chat and code">
           <ModeLink mode="chat" current={mode} href="/" label="Chat">
             <ChatBubbleIcon width={18} height={18} />
           </ModeLink>
@@ -65,11 +63,11 @@ export function SidebarHeader({
       <button
         type="button"
         onClick={onNew}
-        className="flex w-full items-center gap-2.5 rounded-xl bg-surface-2 px-3 py-2.5 text-[15px] font-medium text-fg hover:bg-surface-3"
+        className="flex h-11 w-full items-center gap-2.5 border border-fg/60 px-3.5 text-[13px] font-semibold tracking-[0.2em] text-fg uppercase transition-colors hover:bg-fg hover:text-bg"
       >
-        <PlusIcon width={18} height={18} />
+        <PlusIcon width={16} height={16} />
         {newLabel}
-        {shortcut && <kbd className="ml-auto rounded border border-line px-1.5 text-[11px] font-normal text-faint">{shortcut}</kbd>}
+        {shortcut && <kbd className="ml-auto font-mono text-[11px] font-normal tracking-normal opacity-70">{shortcut}</kbd>}
       </button>
     </div>
   )

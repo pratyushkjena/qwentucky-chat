@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { formatDuration } from '../lib/util'
-import { BrainIcon, ChevronIcon } from './icons'
+import { ChevronIcon } from './icons'
 
 interface Props {
   reasoning: string
@@ -44,16 +44,20 @@ export function ThinkingPanel({ reasoning, active, durationMs }: Props) {
       : 'Thoughts'
 
   return (
-    <div className="mb-3 rounded-xl border border-line bg-surface/60">
+    <div className={`mb-3 border bg-surface/60 ${open ? 'border-earth/25' : 'w-fit max-w-full border-earth/25'}`}>
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] text-muted hover:text-fg"
+        className="label-mono flex min-h-9 w-full items-center gap-2.5 px-3 py-2 text-left text-muted hover:text-fg"
       >
-        <BrainIcon className={active ? 'animate-pulse text-accent' : ''} />
-        <span className={active ? 'font-medium text-fg' : ''}>{label}</span>
-        <ChevronIcon className={`ml-auto transition-transform ${open ? 'rotate-90' : ''}`} width={14} height={14} />
+        {active ? (
+          <span aria-hidden className="signal-pulse size-[7px] shrink-0 rounded-full bg-earth shadow-[0_0_10px_var(--earth)]" />
+        ) : (
+          <ChevronIcon className={`shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} width={14} height={14} />
+        )}
+        <span className={active ? 'shimmer-text' : ''}>{label}</span>
+        {active && <ChevronIcon className={`ml-auto shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} width={14} height={14} />}
       </button>
       {open && (
         <div

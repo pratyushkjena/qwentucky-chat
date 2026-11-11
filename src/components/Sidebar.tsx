@@ -83,7 +83,7 @@ function Item({
       }`}
     >
       <button type="button" onClick={onSelect} className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-left" title={c.title}>
-        {streaming && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-accent" />}
+        {streaming && <span className="signal-pulse size-1.5 shrink-0 rounded-full bg-earth" aria-label="Replying" />}
         <span className="truncate">{c.title}</span>
       </button>
       {mode === 'confirm' ? (
@@ -158,7 +158,7 @@ export function Sidebar(props: Props) {
         )}
         {groups.map((g) => (
           <div key={g.label} className="mb-2">
-            <div className="px-2.5 pt-3 pb-1 text-[11px] font-medium tracking-wide text-faint uppercase">{g.label}</div>
+            <div className="label-mono px-2.5 pt-3 pb-1.5 text-faint">{g.label}</div>
             {g.items.map((c) => (
               <Item
                 key={c.id}
@@ -201,7 +201,7 @@ export function Sidebar(props: Props) {
           className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-muted hover:bg-surface hover:text-fg"
           title={props.user.email}
         >
-          <span className="grid size-5 shrink-0 place-items-center rounded-full bg-surface-3 text-[11px] font-semibold text-fg">
+          <span className="grid size-6 shrink-0 place-items-center border border-mars/70 font-display text-[13px] font-semibold text-mars">
             {(props.user.name || props.user.email).slice(0, 1).toUpperCase()}
           </span>
           <span className="truncate">{props.user.name || props.user.email}</span>
