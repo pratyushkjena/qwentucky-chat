@@ -42,7 +42,7 @@ interface WorkEvent {
   event?: { type: string; index?: number; content_block?: { type: string }; delta?: { type: string; text?: string; thinking?: string } }
   request_id?: string
   request?: { subtype?: string; tool_name?: string; tool_use_id?: string; input?: Record<string, unknown> }
-  response?: { request_id?: string; tool_use_id?: string; response?: { allowed?: boolean }; subtype?: string }
+  response?: { request_id?: string; tool_use_id?: string; response?: { allowed?: boolean; answers?: Record<string, string> }; subtype?: string }
 }
 
 interface Detail {
@@ -92,6 +92,7 @@ function resultText(content: unknown): string {
 /** One line describing a tool call. */
 function toolSummary(name: string, input: Record<string, unknown> = {}): string {
   const s = (k: string) => (typeof input[k] === 'string' ? (input[k] as string) : '')
+  if (name === 'ask_user_question') return questionsOf(input).map((q) => q.question).join(' · ') || 'Question'
   return (
     s('command') ||
     s('file_path') ||
@@ -104,6 +105,21 @@ function toolSummary(name: string, input: Record<string, unknown> = {}): string 
     s('prompt').slice(0, 120) ||
     (Object.keys(input).length ? JSON.stringify(input).slice(0, 160) : name)
   )
+}
+
+interface AskQuestion {
+  question: string
+  header: string
+  options: { label: string; description?: string }[]
+  multiSelect?: boolean
+}
+
+/** The questions in an ask_user_question call, ignoring anything malformed. */
+function questionsOf(input: Record<string, unknown>): AskQuestion[] {
+  const qs = Array.isArray(input.questions) ? input.questions : []
+  return qs
+    .filter((q): q is AskQuestion => !!q && typeof q === 'object' && typeof (q as AskQuestion).question === 'string')
+    .map((q) => ({ ...q, options: Array.isArray(q.options) ? q.options.filter((o) => o && typeof o.label === 'string') : [] }))
 }
 
 const STATUS_LABEL: Record<Status, string> = { working: 'Working', waiting: 'Needs approval', idle: 'Idle', ended: 'Ended' }
@@ -135,7 +151,7 @@ type Item =
   | { kind: 'thinking'; key: string; text: string; active: boolean }
   | { kind: 'text'; key: string; text: string; streaming: boolean }
   | { kind: 'tool'; key: string; id: string; name: string; input: Record<string, unknown>; result?: { text: string; error: boolean } }
-  | { kind: 'decision'; key: string; allowed: boolean }
+  | { kind: 'decision'; key: string; allowed: boolean; answered: boolean }
 
 function buildItems(events: WorkEvent[], partial: WorkEvent[]): Item[] {
   const items: Item[] = []
@@ -174,7 +190,7 @@ function buildItems(events: WorkEvent[], partial: WorkEvent[]): Item[] {
       }
     } else if (ev.type === 'control_response') {
       const allowed = ev.response?.response?.allowed
-      if (typeof allowed === 'boolean') items.push({ kind: 'decision', key, allowed })
+      if (typeof allowed === 'boolean') items.push({ kind: 'decision', key, allowed, answered: !!ev.response?.response?.answers })
       // A denied call never gets a result; show it as cancelled instead of running.
       const t = ev.response?.tool_use_id ? tools.get(ev.response.tool_use_id) : undefined
       if (allowed === false && t && !t.result) t.result = { text: 'Denied', error: true }
@@ -241,8 +257,83 @@ function ToolCard({ item, cwd }: { item: Extract<Item, { kind: 'tool' }>; cwd: s
   )
 }
 
-function ApprovalCard({ req, onDecide, busy, cwd }: { req: WorkEvent; onDecide: (allowed: boolean) => void; busy: boolean; cwd: string }) {
+/** ask_user_question: the model's questions as choices, like the terminal's dialog. */
+function QuestionCard({ questions, onAnswer, busy }: { questions: AskQuestion[]; onAnswer: (answers: Record<string, string> | null) => void; busy: boolean }) {
+  const [picked, setPicked] = useState<Record<number, string[]>>({})
+  const [other, setOther] = useState<Record<number, string>>({})
+  const answerFor = (i: number) => [...(picked[i] ?? []), ...(other[i]?.trim() ? [other[i].trim()] : [])].join(', ')
+  const complete = questions.every((_, i) => answerFor(i))
+  const toggle = (i: number, label: string, multi: boolean) =>
+    setPicked((p) => {
+      const cur = p[i] ?? []
+      if (multi) return { ...p, [i]: cur.includes(label) ? cur.filter((x) => x !== label) : [...cur, label] }
+      return { ...p, [i]: cur[0] === label ? [] : [label] }
+    })
+  return (
+    <div className="space-y-4 border border-earth/40 bg-earth/5 p-4 text-sm">
+      <div className="label-mono text-earth">qt-code has {questions.length === 1 ? 'a question' : `${questions.length} questions`}</div>
+      {questions.map((q, i) => {
+        const multi = !!q.multiSelect
+        return (
+          <fieldset key={i} className="space-y-2">
+            <legend className="mb-2 text-[15px] font-medium">
+              {q.header && <span className="label-mono mr-2 text-muted">{q.header}</span>}
+              {q.question}
+              {multi && <span className="ml-2 text-xs text-muted">(pick any)</span>}
+            </legend>
+            {q.options.map((o) => {
+              const on = (picked[i] ?? []).includes(o.label)
+              return (
+                <button
+                  key={o.label}
+                  type="button"
+                  role={multi ? 'checkbox' : 'radio'}
+                  aria-checked={on}
+                  onClick={() => toggle(i, o.label, multi)}
+                  className={`block w-full border px-3 py-2 text-left transition-colors ${on ? 'border-earth bg-earth/15' : 'border-line hover:border-fg/40'}`}
+                >
+                  <span className="font-medium">{o.label}</span>
+                  {o.description && <span className="mt-0.5 block text-xs text-muted">{o.description}</span>}
+                </button>
+              )
+            })}
+            <input
+              value={other[i] ?? ''}
+              onChange={(e) => {
+                const v = e.target.value
+                setOther((x) => ({ ...x, [i]: v }))
+                if (!multi && v.trim()) setPicked((p) => ({ ...p, [i]: [] }))
+              }}
+              placeholder="Other: type your own answer"
+              aria-label={`Other answer to: ${q.question}`}
+              className="h-10 w-full border border-line bg-surface/60 px-3 outline-none placeholder:text-faint focus:border-earth"
+            />
+          </fieldset>
+        )
+      })}
+      <div className="flex gap-2">
+        <button
+          type="button"
+          disabled={busy || !complete}
+          onClick={() => onAnswer(Object.fromEntries(questions.map((_, i) => [String(i), answerFor(i)])))}
+          className="bg-accent-strong px-4 py-2 text-sm font-medium text-accent-fg hover:bg-accent disabled:opacity-50"
+        >
+          Send answer{questions.length === 1 ? '' : 's'}
+        </button>
+        <button type="button" disabled={busy} onClick={() => onAnswer(null)} className="border border-line px-4 py-2 text-sm hover:bg-surface-2 disabled:opacity-50">
+          Skip
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function ApprovalCard({ req, onDecide, busy, cwd }: { req: WorkEvent; onDecide: (allowed: boolean, answers?: Record<string, string>) => void; busy: boolean; cwd: string }) {
   const r = req.request ?? {}
+  if (r.tool_name === 'ask_user_question') {
+    const qs = questionsOf(r.input ?? {})
+    if (qs.length) return <QuestionCard questions={qs} busy={busy} onAnswer={(a) => (a ? onDecide(true, a) : onDecide(false))} />
+  }
   const input = r.input ?? {}
   const command = typeof input.command === 'string' ? input.command : null
   const file = typeof input.file_path === 'string' ? input.file_path : null
@@ -527,10 +618,10 @@ function SessionView({ id, onBack, onDeleted }: { id: string; onBack: () => void
     })
     stick.current = true
   }
-  const decide = async (requestId: string, allowed: boolean) => {
+  const decide = async (requestId: string, allowed: boolean, answers?: Record<string, string>) => {
     setBusy(true)
     try {
-      await api(`/api/work/sessions/${encodeURIComponent(id)}/confirm`, { body: { requestId, allowed } })
+      await api(`/api/work/sessions/${encodeURIComponent(id)}/confirm`, { body: { requestId, allowed, answers } })
       setDetail((d) => (d ? { ...d, open: d.open.filter((o) => o.request_id !== requestId) } : d))
     } catch (e) {
       setError((e as Error).message)
@@ -624,13 +715,13 @@ function SessionView({ id, onBack, onDeleted }: { id: string; onBack: () => void
               case 'decision':
                 return (
                   <div key={it.key} className="text-center text-xs text-faint">
-                    {it.allowed ? '✓ Approved' : '✕ Denied'}
+                    {it.answered ? '✓ Answered' : it.allowed ? '✓ Approved' : '✕ Denied'}
                   </div>
                 )
             }
           })}
           {detail.open.map((req) => (
-            <ApprovalCard key={req.request_id} req={req} busy={busy} cwd={s.cwd} onDecide={(allowed) => void decide(req.request_id!, allowed)} />
+            <ApprovalCard key={req.request_id} req={req} busy={busy} cwd={s.cwd} onDecide={(allowed, answers) => void decide(req.request_id!, allowed, answers)} />
           ))}
           {error && <p className="text-center text-sm text-danger">{error}</p>}
         </div>

@@ -15,7 +15,7 @@
 //     GET    /api/work/sessions/:id               details + stored events + open approval requests
 //     GET    /api/work/sessions/:id/stream        SSE: live events (incl. token deltas) and status changes
 //     POST   /api/work/sessions/:id/submit        { text, images?: [{ name, mime, data (base64) }] }
-//     POST   /api/work/sessions/:id/confirm       { requestId, allowed }
+//     POST   /api/work/sessions/:id/confirm       { requestId, allowed, answers? }  (answers: ask_user_question)
 //     DELETE /api/work/sessions/:id               remove an ended session
 //
 // Completed events (messages, tool results, approvals) are stored in work_events so a phone can reopen a
@@ -450,23 +450,33 @@ workRoutes.post('/api/work/sessions/:id/confirm', async (c) => {
   const u = c.get('user')!
   const row = ownSession(u.id, c.req.param('id'))
   if (!row) return jsonError(404, 'forbidden', 'No such session')
-  const body = (await c.req.json().catch(() => ({}))) as { requestId?: unknown; allowed?: unknown }
+  const body = (await c.req.json().catch(() => ({}))) as { requestId?: unknown; allowed?: unknown; answers?: unknown }
   const requestId = String(body.requestId ?? '')
+  // ask_user_question: { "0": "Option A", "1": "B, C" }. Only index keys and short strings.
+  let answers: Record<string, string> | undefined
+  if (body.answers && typeof body.answers === 'object' && !Array.isArray(body.answers)) {
+    answers = {}
+    for (const [k, v] of Object.entries(body.answers as Record<string, unknown>).slice(0, 8)) {
+      if (/^\d$/.test(k) && typeof v === 'string' && v.trim()) answers[k] = v.slice(0, 4000)
+    }
+    if (Object.keys(answers).length === 0) answers = undefined
+  }
   const l = getLive(row.id, u.id, row.status as Status)
   const req = l.open.get(requestId)
   if (!req) return jsonError(409, 'upstream', 'That request was already answered.')
   const allowed = body.allowed === true
-  if (!deliver(l, { type: 'confirm', request_id: requestId, allowed })) {
+  if (!deliver(l, { type: 'confirm', request_id: requestId, allowed, ...(allowed && answers ? { answers } : {}) })) {
     return jsonError(409, 'upstream', 'This session has ended.')
   }
   const r = (req.request ?? {}) as { tool_name?: string; tool_use_id?: string; input?: unknown }
-  audit(u.id, allowed ? 'work.approve' : 'work.deny', row.id, { tool: r.tool_name, input: r.input }, c.req.raw)
+  // Answers stay out of the audit log, like the rest of a session's content.
+  audit(u.id, allowed ? 'work.approve' : 'work.deny', row.id, { tool: r.tool_name, input: r.tool_name === 'ask_user_question' ? undefined : r.input }, c.req.raw)
   // Settle it here: qt-code reports approvals but not denials (a denial cancels the turn silently).
   l.open.delete(requestId)
   l.resolved.add(requestId)
   const decision: WorkEvent = {
     type: 'control_response',
-    response: { subtype: 'success', request_id: requestId, tool_use_id: r.tool_use_id, response: { allowed }, source: 'qt-work' },
+    response: { subtype: 'success', request_id: requestId, tool_use_id: r.tool_use_id, response: { allowed, ...(allowed && answers ? { answers } : {}) }, source: 'qt-work' },
   }
   db.insert(workEvents).values({ sessionId: row.id, type: decision.type!, data: decision }).run()
   broadcast(l, 'event', decision)
