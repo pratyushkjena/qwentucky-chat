@@ -43,6 +43,17 @@ interface WorkEvent {
   request_id?: string
   request?: { subtype?: string; tool_name?: string; tool_use_id?: string; input?: Record<string, unknown> }
   response?: { request_id?: string; tool_use_id?: string; response?: { allowed?: boolean; answers?: Record<string, string> }; subtype?: string }
+  file?: WorkFile
+}
+
+/** A figure, PDF or document the session made (uploaded by the qt-code bridge). */
+interface WorkFile {
+  id: string
+  path: string
+  name: string
+  ext: string
+  size: number
+  inline: boolean
 }
 
 interface Detail {
@@ -152,6 +163,7 @@ type Item =
   | { kind: 'text'; key: string; text: string; streaming: boolean }
   | { kind: 'tool'; key: string; id: string; name: string; input: Record<string, unknown>; result?: { text: string; error: boolean } }
   | { kind: 'decision'; key: string; allowed: boolean; answered: boolean }
+  | { kind: 'file'; key: string; file: WorkFile }
 
 function buildItems(events: WorkEvent[], partial: WorkEvent[]): Item[] {
   const items: Item[] = []
@@ -188,6 +200,8 @@ function buildItems(events: WorkEvent[], partial: WorkEvent[]): Item[] {
           items.push(item)
         }
       }
+    } else if (ev.type === 'file' && ev.file) {
+      items.push({ kind: 'file', key: `file-${ev.file.id}`, file: ev.file })
     } else if (ev.type === 'control_response') {
       const allowed = ev.response?.response?.allowed
       if (typeof allowed === 'boolean') items.push({ kind: 'decision', key, allowed, answered: !!ev.response?.response?.answers })
@@ -253,6 +267,84 @@ function ToolCard({ item, cwd }: { item: Extract<Item, { kind: 'tool' }>; cwd: s
           )}
         </div>
       )}
+    </div>
+  )
+}
+
+const fileUrl = (sessionId: string, f: WorkFile, download = false) =>
+  `/api/work/sessions/${encodeURIComponent(sessionId)}/files/${encodeURIComponent(f.id)}${download ? '?download=1' : ''}`
+
+const formatSize = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`)
+const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp'])
+
+/** A file the session made: images shown inline, PDFs in a viewer, everything downloadable. */
+function FileCard({ sessionId, file }: { sessionId: string; file: WorkFile }) {
+  const [showPdf, setShowPdf] = useState(false)
+  const isImage = IMAGE_EXTS.has(file.ext)
+  return (
+    <div className="overflow-hidden border border-line bg-surface/60">
+      {isImage && (
+        <a href={fileUrl(sessionId, file)} target="_blank" rel="noreferrer" className="block bg-black/40">
+          <img src={fileUrl(sessionId, file)} alt={file.name} loading="lazy" className="mx-auto max-h-[28rem] w-auto max-w-full object-contain" />
+        </a>
+      )}
+      {file.ext === 'pdf' && showPdf && <iframe src={fileUrl(sessionId, file)} title={file.name} className="h-[32rem] w-full border-0 bg-white" />}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm">
+        <span className="label-mono shrink-0 text-earth">{file.ext}</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-xs" title={file.path}>
+          {file.path}
+        </span>
+        <span className="text-xs text-faint">{formatSize(file.size)}</span>
+        {file.ext === 'pdf' && (
+          <button type="button" onClick={() => setShowPdf((v) => !v)} className="text-xs text-accent hover:underline">
+            {showPdf ? 'Hide preview' : 'Preview'}
+          </button>
+        )}
+        {file.inline && (
+          <a href={fileUrl(sessionId, file)} target="_blank" rel="noreferrer" className="text-xs text-accent hover:underline">
+            Open
+          </a>
+        )}
+        <a href={fileUrl(sessionId, file, true)} download={file.name} className="border border-line px-2.5 py-1 text-xs hover:bg-surface-2">
+          Download
+        </a>
+      </div>
+    </div>
+  )
+}
+
+/** Every file the session made, newest version of each path first. */
+function FilesPanel({ sessionId, files, onClose }: { sessionId: string; files: WorkFile[]; onClose: () => void }) {
+  return (
+    <div className="shrink-0 border-b border-line bg-sidebar px-3 py-3">
+      <div className="mx-auto max-w-3xl">
+        <div className="mb-2 flex items-center justify-between">
+          <span className="label-mono text-muted">Files from this session</span>
+          <button type="button" onClick={onClose} aria-label="Close files" className="grid size-8 place-items-center text-faint hover:text-fg">
+            <XIcon className="size-4" />
+          </button>
+        </div>
+        {files.length === 0 ? (
+          <p className="text-sm text-muted">
+            None yet. Figures, PDFs and documents qt-code creates or changes in this session's folder show up here.
+          </p>
+        ) : (
+          <ul className="max-h-64 space-y-1 overflow-y-auto">
+            {files.map((f) => (
+              <li key={f.id} className="flex items-center gap-3 text-sm">
+                <span className="label-mono w-10 shrink-0 text-earth">{f.ext}</span>
+                <a href={fileUrl(sessionId, f)} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate font-mono text-xs hover:underline" title={f.path}>
+                  {f.path}
+                </a>
+                <span className="text-xs text-faint">{formatSize(f.size)}</span>
+                <a href={fileUrl(sessionId, f, true)} download={f.name} className="text-xs text-accent hover:underline">
+                  Download
+                </a>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </div>
   )
 }
@@ -605,6 +697,12 @@ function SessionView({ id, onBack, onDeleted }: { id: string; onBack: () => void
   }, [id, load])
 
   const items = useMemo(() => (detail ? buildItems(detail.events, detail.partial) : []), [detail])
+  const [showFiles, setShowFiles] = useState(false)
+  const files = useMemo(() => {
+    const latest = new Map<string, WorkFile>()
+    for (const ev of detail?.events ?? []) if (ev.type === 'file' && ev.file) latest.set(ev.file.path, ev.file)
+    return [...latest.values()].reverse()
+  }, [detail])
 
   // Keep following new output unless the reader scrolled up.
   useEffect(() => {
@@ -669,6 +767,14 @@ function SessionView({ id, onBack, onDeleted }: { id: string; onBack: () => void
             {s.hostname} · {s.cwd}
           </div>
         </div>
+        <button
+          type="button"
+          onClick={() => setShowFiles((v) => !v)}
+          aria-expanded={showFiles}
+          className={`flex h-8 items-center gap-1.5 border px-2.5 text-xs ${showFiles ? 'border-fg/50 text-fg' : 'border-line text-muted hover:text-fg'}`}
+        >
+          Files{files.length > 0 && <span className="text-earth">{files.length}</span>}
+        </button>
         <StatusPill status={s.status} connected={s.connected} />
         {ended && (
           <button type="button" onClick={() => void remove()} className="grid size-8 place-items-center rounded-lg text-faint hover:bg-surface hover:text-danger" aria-label="Delete session" title="Delete">
@@ -676,6 +782,7 @@ function SessionView({ id, onBack, onDeleted }: { id: string; onBack: () => void
           </button>
         )}
       </header>
+      {showFiles && <FilesPanel sessionId={id} files={files} onClose={() => setShowFiles(false)} />}
       <div
         ref={scroller}
         onScroll={(e) => {
@@ -712,6 +819,8 @@ function SessionView({ id, onBack, onDeleted }: { id: string; onBack: () => void
                 return <Markdown key={it.key} text={it.text} className={it.streaming ? 'streaming' : ''} />
               case 'tool':
                 return <ToolCard key={it.key} item={it} cwd={s.cwd} />
+              case 'file':
+                return <FileCard key={it.key} sessionId={id} file={it.file} />
               case 'decision':
                 return (
                   <div key={it.key} className="text-center text-xs text-faint">

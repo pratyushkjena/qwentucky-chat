@@ -49,7 +49,8 @@ export function createApp() {
     await next()
     c.header('X-Content-Type-Options', 'nosniff')
     c.header('Referrer-Policy', 'same-origin')
-    c.header('X-Frame-Options', 'DENY')
+    // A route may relax this (qt-work PDF previews are framed by our own page).
+    if (!c.res.headers.has('X-Frame-Options')) c.header('X-Frame-Options', 'DENY')
   })
 
   app.get('/healthz', (c) => {

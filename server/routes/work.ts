@@ -9,11 +9,13 @@
 //     GET  /work/bridge/sessions/:id/commands     SSE: prompts, images and approvals typed in the web app
 //     POST /work/bridge/sessions/:id/events       { events: [...] }   dual-output events, batched
 //     POST /work/bridge/sessions/:id/end          the terminal session closed
+//     POST /work/bridge/sessions/:id/files        { path, data (base64) }  a figure/PDF/document the session made
 //
 //   Web app (signed in; only the session's owner)
 //     GET    /api/work/sessions                   list
 //     GET    /api/work/sessions/:id               details + stored events + open approval requests
 //     GET    /api/work/sessions/:id/stream        SSE: live events (incl. token deltas) and status changes
+//     GET    /api/work/sessions/:id/files/:fileId (?download=1)  a file the session made
 //     POST   /api/work/sessions/:id/submit        { text, images?: [{ name, mime, data (base64) }] }
 //     POST   /api/work/sessions/:id/confirm       { requestId, allowed, answers? }  (answers: ask_user_question)
 //     DELETE /api/work/sessions/:id               remove an ended session
@@ -21,6 +23,9 @@
 // Completed events (messages, tool results, approvals) are stored in work_events so a phone can reopen a
 // session later; streaming deltas are only relayed live.
 
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
 import { and, asc, desc, eq, gte, inArray, ne, or } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { streamSSE, type SSEStreamingApi } from 'hono/streaming'
@@ -36,6 +41,28 @@ const { workSessions, workEvents } = schema
 
 const STORED_TYPES = new Set(['user', 'assistant', 'system', 'result', 'control_request', 'control_response'])
 const MAX_EVENTS_PER_POST = 500
+
+// Files a session makes (figures, PDFs, documents): stored next to chat uploads, one folder per session, and
+// recorded as a `file` event so they show up in the timeline and its history.
+const WORK_FILE_TYPES: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  svg: 'image/svg+xml',
+  pdf: 'application/pdf',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  csv: 'text/csv; charset=utf-8',
+  html: 'text/html; charset=utf-8',
+  md: 'text/markdown; charset=utf-8',
+}
+/** Shown in the page itself; everything else is download-only (HTML and SVG can carry scripts). */
+const WORK_FILE_INLINE = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'pdf'])
+const MAX_WORK_FILE_BYTES = 10 * 1024 * 1024
+const workFilesDir = (sessionId: string) => path.join(config.filesDir, 'work', sessionId)
 const MAX_STORED_EVENTS_RETURNED = 3000
 const MAX_PARTIAL = 4000
 /** A bridge that hasn't reconnected within this long is treated as gone. */
@@ -307,6 +334,29 @@ workBridgeRoutes.post('/work/bridge/sessions/:id/events', async (c) => {
   return c.json({ ok: true })
 })
 
+workBridgeRoutes.post('/work/bridge/sessions/:id/files', async (c) => {
+  const id = c.req.param('id')
+  const row = bridgeSession(c, id)
+  if (!row) return jsonError(404, 'forbidden', 'No such session')
+  if (row.status === 'ended') return jsonError(410, 'forbidden', 'This session has ended')
+  const body = (await c.req.json().catch(() => null)) as { path?: unknown; data?: unknown } | null
+  const rel = clean(body?.path, 500).replace(/\\/g, '/')
+  const name = path.posix.basename(rel)
+  const ext = path.posix.extname(name).slice(1).toLowerCase()
+  if (!rel || !name || !WORK_FILE_TYPES[ext] || typeof body?.data !== 'string') return jsonError(400, 'upstream', 'Unsupported file')
+  const bytes = Buffer.from(body.data, 'base64')
+  if (bytes.length === 0 || bytes.length > MAX_WORK_FILE_BYTES) return jsonError(413, 'upstream', 'File too large')
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
+  const fileId = randomToken(12)
+  const dir = workFilesDir(id)
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  fs.writeFileSync(path.join(dir, fileId), bytes, { mode: 0o600 })
+  const ev: WorkEvent = { type: 'file', file: { id: fileId, path: rel, name, ext, size: bytes.length, sha256, inline: WORK_FILE_INLINE.has(ext) } }
+  db.insert(workEvents).values({ sessionId: id, type: 'file', data: ev }).run()
+  broadcast(getLive(id, row.userId, row.status as Status), 'event', ev)
+  return c.json({ ok: true, id: fileId })
+})
+
 workBridgeRoutes.post('/work/bridge/sessions/:id/end', (c) => {
   const id = c.req.param('id')
   const row = bridgeSession(c, id)
@@ -485,6 +535,35 @@ workRoutes.post('/api/work/sessions/:id/confirm', async (c) => {
   return c.json({ ok: true })
 })
 
+workRoutes.get('/api/work/sessions/:id/files/:fileId', (c) => {
+  const u = c.get('user')!
+  const row = ownSession(u.id, c.req.param('id'))
+  if (!row) return jsonError(404, 'forbidden', 'No such session')
+  const fileId = c.req.param('fileId')
+  if (!/^[\w-]{6,40}$/.test(fileId)) return jsonError(404, 'forbidden', 'No such file')
+  const evs = db
+    .select({ data: workEvents.data })
+    .from(workEvents)
+    .where(and(eq(workEvents.sessionId, row.id), eq(workEvents.type, 'file')))
+    .all()
+  const meta = evs.map((e) => (e.data as { file?: { id: string; name: string; ext: string } }).file).find((f) => f?.id === fileId)
+  const file = path.join(workFilesDir(row.id), fileId)
+  if (!meta || !fs.existsSync(file)) return jsonError(404, 'forbidden', 'No such file')
+  const inline = WORK_FILE_INLINE.has(meta.ext) && c.req.query('download') !== '1'
+  const ascii = meta.name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '')
+  return new Response(fs.readFileSync(file), {
+    headers: {
+      'Content-Type': WORK_FILE_TYPES[meta.ext] ?? 'application/octet-stream',
+      'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(meta.name)}`,
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'private, max-age=86400',
+      ...(meta.ext === 'pdf'
+        ? { 'X-Frame-Options': 'SAMEORIGIN' }
+        : { 'Content-Security-Policy': "sandbox; default-src 'none'; img-src 'self'" }),
+    },
+  })
+})
+
 workRoutes.delete('/api/work/sessions/:id', (c) => {
   const u = c.get('user')!
   const row = ownSession(u.id, c.req.param('id'))
@@ -493,6 +572,7 @@ workRoutes.delete('/api/work/sessions/:id', (c) => {
   if (l?.bridge) return jsonError(409, 'upstream', 'Close the session in its terminal first.')
   db.delete(workSessions).where(eq(workSessions.id, row.id)).run()
   live.delete(row.id)
+  fs.rmSync(workFilesDir(row.id), { recursive: true, force: true })
   return c.json({ ok: true })
 })
 
