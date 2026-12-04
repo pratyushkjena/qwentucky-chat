@@ -179,7 +179,7 @@ export function SettingsDialog({ settings, onChange, server, onServerChange, onT
               label="Base URL"
               hint={
                 <>
-                  Saved to <code className="font-mono">.env</code> as QWEN_BASE_URL. Quick-tunnel URLs change when the tunnel restarts.
+                  Saved to <code className="font-mono">.env</code> as MODEL_BASE_URL.
                   A URL without a path gets <code className="font-mono">/v1</code> added.
                 </>
               }
@@ -194,7 +194,7 @@ export function SettingsDialog({ settings, onChange, server, onServerChange, onT
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && dirty) save()
                   }}
-                  placeholder="https://xxxx.trycloudflare.com/v1"
+                  placeholder="http://127.0.0.1:8080/v1"
                   spellCheck={false}
                   className={`${inputCls} font-mono text-[13px]`}
                 />
@@ -218,7 +218,7 @@ export function SettingsDialog({ settings, onChange, server, onServerChange, onT
                   <CheckIcon width={14} height={14} /> set in .env (kept on the local proxy)
                 </span>
               ) : (
-                <span className="text-danger">missing. Add QWEN_API_KEY to .env.</span>
+                <span className="text-danger">missing. Add MODEL_API_KEY to .env.</span>
               )}
             </div>
 

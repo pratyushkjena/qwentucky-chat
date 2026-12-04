@@ -61,6 +61,7 @@ export const DEFAULT_SETTINGS: Settings = {
   theme: 'dark',
 }
 
+// Storage names from v0.1. Kept so settings and old chats saved in a browser are still found.
 const SETTINGS_KEY = 'qwen-chat:settings'
 
 export function mergeSettings(s: Partial<Settings> | null | undefined): Settings {

@@ -6,7 +6,11 @@ import type { ToolOptions } from './prompt'
 
 export { liveMessages, prepareRequest }
 
-/** Qwen3-VL: one token per 32×32 pixel block (16px patches merged 2×2), plus start/end markers. */
+/**
+ * Rough, model-independent estimate of an image's prompt tokens: one token per 32×32 pixel block, plus 2 for the
+ * start and end markers. Real counts depend on the model's vision encoder, so the meter marks the total as an
+ * estimate (`exact: false`) whenever images are included.
+ */
 const imageTokens = (w: number, h: number) => Math.ceil(w / 32) * Math.ceil(h / 32) + 2
 
 export interface ContextUsage {

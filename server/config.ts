@@ -1,14 +1,18 @@
 // Server configuration from .env (re-read for model settings, so editing .env takes effect without a restart).
 //
-//   MODEL_BASE_URL   OpenAI-compatible server incl. /v1   (alias: QWEN_BASE_URL)
-//   MODEL_API_KEY    its API key                           (alias: QWEN_API_KEY)
-//   MODEL_NAME       optional model id                     (alias: QWEN_MODEL)
+//   MODEL_BASE_URL   OpenAI-compatible server incl. /v1
+//   MODEL_API_KEY    its API key
+//   MODEL_NAME       optional model id (default: the first model GET /v1/models lists)
+//   MODEL_THINKING_SWITCH  how the Thinking switch reaches the model: chat_template_kwargs (default) or none
 //   DATABASE_PATH    SQLite file (default ./data/qt-chat.db); uploads go in files/ next to it
 //   PUBLIC_URL       URL people open, e.g. https://chat.example.com (cookies + CSRF origin checks)
 //   SESSION_SECRET   random string signing session cookies (alias: BETTER_AUTH_SECRET)
 //   SEARXNG_URL      web search backend (default http://127.0.0.1:8888)
 //   PORT / HOST      where the server listens (default 127.0.0.1:8787)
 //   QT_CODE_RELEASES_DIR  qt-code installer + packages to serve (default ./releases/qwentucky-code)
+//   BACKUP_COPY_DIR / BACKUP_COPY_KEEP  second copy of each backup (see scripts/backup.ts)
+//   TRUSTED_ORIGINS  extra origins allowed to call the API with cookies (comma-separated)
+//   AGENT_MAX_PER_USER / AGENT_MAX_TOTAL / AGENT_QUEUE_SECONDS  limits for coding agents (see agentLimits)
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -53,23 +57,27 @@ export interface ModelEnv {
   apiKey: string
   /** '' to auto-detect from /v1/models. */
   model: string
+  /** Send the Thinking switch as chat_template_kwargs.enable_thinking (llama.cpp, vLLM, SGLang), or not at all. */
+  thinkingSwitch: 'chat_template_kwargs' | 'none'
   searxngUrl: string
 }
 
 /** Model + search settings, re-read from .env on every call. */
 export function modelEnv(): ModelEnv {
   const f = readFileEnv()
+  // The second name in each pair is the v0.1 name, still read so older .env files keep working.
   return {
     baseUrl: pick(f, 'MODEL_BASE_URL', 'QWEN_BASE_URL').replace(/\/+$/, ''),
     apiKey: pick(f, 'MODEL_API_KEY', 'QWEN_API_KEY'),
     model: pick(f, 'MODEL_NAME', 'QWEN_MODEL'),
+    thinkingSwitch: pick(f, 'MODEL_THINKING_SWITCH').toLowerCase() === 'none' ? 'none' : 'chat_template_kwargs',
     searxngUrl: (pick(f, 'SEARXNG_URL') || DEFAULT_SEARXNG_URL).replace(/\/+$/, ''),
   }
 }
 
 /**
  * Limits for coding-agent traffic on /v1 (qt-code and other agent CLIs), re-read from .env on every call.
- * The model server has a few parallel slots shared with chat; agents with subagents can fill them all.
+ * Many model servers have only a few parallel slots, shared with chat; agents with subagents can fill them all.
  *   AGENT_MAX_PER_USER   concurrent agent requests per person (default 2)
  *   AGENT_MAX_TOTAL      concurrent agent requests across everyone (default 3, leaving a slot for chat)
  *   AGENT_QUEUE_SECONDS  how long a request waits for a free spot before a 429 (default 300)

@@ -2,7 +2,7 @@ import type { Conversation } from '../types'
 import { download, slugify } from './util'
 
 export function toMarkdown(c: Conversation, model: string): string {
-  const out: string[] = [`# ${c.title}`, '', `_Model: ${model} · Exported ${new Date().toISOString()}_`, '']
+  const out: string[] = [`# ${c.title}`, '', `_Model: ${model || 'unknown'} · Exported ${new Date().toISOString()}_`, '']
   if (c.systemPrompt.trim()) out.push('## System', '', c.systemPrompt.trim(), '')
   for (const m of c.messages) {
     if (m.role === 'user') {

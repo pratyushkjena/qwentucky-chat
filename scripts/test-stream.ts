@@ -1,6 +1,6 @@
 // Tests the streaming parser against the real API.
 //
-//   npm run test:stream                                  # direct to QWEN_BASE_URL from .env
+//   npm run test:stream                                  # direct to MODEL_BASE_URL from .env
 //   npm run test:stream -- --proxy http://127.0.0.1:5173 # through the local proxy (dev server must be running)
 
 import fs from 'node:fs'
@@ -14,12 +14,16 @@ for (const line of fs.readFileSync(new URL('../.env', import.meta.url), 'utf8').
 }
 const proxyArg = process.argv.indexOf('--proxy')
 const viaProxy = proxyArg > 0 ? process.argv[proxyArg + 1] : null
-const base = viaProxy ? `${viaProxy.replace(/\/+$/, '')}/api` : env.QWEN_BASE_URL.replace(/\/+$/, '')
+// Same names as server/config.ts (the v0.1 names are still read as a fallback).
+const baseUrl = env.MODEL_BASE_URL || env.QWEN_BASE_URL || ''
+const apiKey = env.MODEL_API_KEY || env.QWEN_API_KEY || ''
+const modelName = env.MODEL_NAME || env.QWEN_MODEL || ''
+const base = viaProxy ? `${viaProxy.replace(/\/+$/, '')}/api` : baseUrl.replace(/\/+$/, '')
 const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-if (!viaProxy) headers.Authorization = `Bearer ${env.QWEN_API_KEY}`
-// Same rule as the proxy: QWEN_MODEL if served, otherwise the first model the server lists.
+if (!viaProxy) headers.Authorization = `Bearer ${apiKey}`
+// Same rule as the server: MODEL_NAME if served, otherwise the first model the server lists.
 const served = ((await (await fetch(`${base}/models`, { headers })).json()) as { data: { id: string }[] }).data.map((m) => m.id)
-const model = env.QWEN_MODEL && served.includes(env.QWEN_MODEL) ? env.QWEN_MODEL : served[0]
+const model = modelName && served.includes(modelName) ? modelName : served[0]
 
 let failures = 0
 async function test(name: string, fn: () => Promise<void> | void) {
@@ -314,7 +318,7 @@ if (viaProxy) {
   })
   await test('proxy config endpoint never exposes the key', async () => {
     const text = await (await fetch(`${viaProxy}/local/config`)).text()
-    assert.ok(!text.includes(env.QWEN_API_KEY), 'API key leaked')
+    assert.ok(!text.includes(apiKey), 'API key leaked')
     assert.ok(JSON.parse(text).hasKey)
   })
 } else {

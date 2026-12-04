@@ -1,4 +1,4 @@
-// Streaming parser for OpenAI-compatible chat completions (vLLM flavour).
+// Streaming parser for OpenAI-compatible chat completions, including the reasoning fields that vLLM and llama.cpp add.
 // Shared by the UI and scripts/test-stream.ts, so keep it free of DOM / Node specifics.
 
 export interface Usage {

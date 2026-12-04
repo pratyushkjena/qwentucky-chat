@@ -8,7 +8,7 @@ import { copyText } from '../lib/util'
 import { CheckIcon, CopyIcon } from './icons'
 
 /**
- * Qwen writes LaTeX as \( … \) and \[ … \]; remark-math only understands $ / $$.
+ * Many models write LaTeX as \( … \) and \[ … \]; remark-math only understands $ / $$.
  * Convert outside of code fences and inline code.
  */
 export function normalizeMath(src: string): string {

@@ -13,8 +13,6 @@ import { fetchPage, webSearch } from './tools.ts'
 import { ROOT } from './config.ts'
 import { meterStream, prepareModelRequest, recordUsage } from './usage.ts'
 
-const FALLBACK_MODEL = 'qwen3.8-27b'
-
 export type ErrorKind = 'auth' | 'down' | 'config' | 'upstream' | 'forbidden'
 
 export const jsonError = (status: number, kind: ErrorKind, message: string, detail?: string) =>
@@ -44,11 +42,19 @@ async function servedModels(env: ModelEnv): Promise<string[]> {
   }
 }
 
-/** MODEL_NAME if the server serves it, otherwise the first served model. */
+/**
+ * MODEL_NAME if the server serves it, otherwise the first served model.
+ * '' if neither is known (the server is unreachable and MODEL_NAME is unset); callers then leave `model` out.
+ */
 export async function resolveModel(env: ModelEnv): Promise<string> {
   const ids = await servedModels(env)
   if (env.model && (ids.length === 0 || ids.includes(env.model))) return env.model
-  return ids[0] ?? (env.model || FALLBACK_MODEL)
+  return ids[0] ?? env.model
+}
+
+/** Apply MODEL_THINKING_SWITCH to a request the app built (not to /v1 requests, which are the client's own). */
+export function applyThinkingSwitch(env: ModelEnv, json: Record<string, unknown>) {
+  if (env.thinkingSwitch === 'none') delete json.chat_template_kwargs
 }
 
 function isDownStatus(status: number) {
@@ -99,7 +105,11 @@ async function forward(req: Request, subpath: string, userId?: string): Promise<
     try {
       const json = (await req.json()) as Record<string, unknown> | null
       // Fill in the model if the client didn't pick one.
-      if (json && typeof json === 'object' && !json.model) json.model = await resolveModel(env)
+      if (json && typeof json === 'object' && !json.model) {
+        const model = await resolveModel(env)
+        if (model) json.model = model
+      }
+      if (json && typeof json === 'object') applyThinkingSwitch(env, json)
       if (json && typeof json === 'object' && userId) prepareModelRequest(json)
       body = JSON.stringify(json)
     } catch {
@@ -188,7 +198,7 @@ modelRoutes.get('/local/config', async (c) => {
   return c.json({
     // The model server's address is only shown to admins; nobody can change it from the app.
     baseUrl: isAdmin ? env.baseUrl : '',
-    model: env.baseUrl && env.apiKey ? await resolveModel(env) : env.model || FALLBACK_MODEL,
+    model: env.baseUrl && env.apiKey ? await resolveModel(env) : env.model,
     hasKey: Boolean(env.apiKey),
     managed: true,
     search: { url: isAdmin ? env.searxngUrl : '', available: await searchAvailable(env.searxngUrl) },
@@ -208,10 +218,11 @@ modelRoutes.post('/local/tokenize', async (c) => {
   const root = env.baseUrl.replace(/\/v1$/, '')
   const headers = { Authorization: `Bearer ${env.apiKey}`, 'Content-Type': 'application/json' }
   try {
+    const model = await resolveModel(env)
     const upstream = await fetch(`${root}/tokenize`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ model: await resolveModel(env), add_generation_prompt: true, ...body }),
+      body: JSON.stringify({ ...(model ? { model } : {}), add_generation_prompt: true, ...body }),
       signal: AbortSignal.timeout(30_000),
     })
     if (!upstream.ok) return jsonError(upstream.status, 'upstream', upstreamMessage(await upstream.text()))

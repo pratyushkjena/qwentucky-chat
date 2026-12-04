@@ -271,7 +271,7 @@ export default function App({ user, sessionToken, onUserChanged }: { user: Curre
 
   const sorted = useMemo(() => [...conversations].sort((a, b) => b.updatedAt - a.updatedAt), [conversations])
   const active = conversations.find((c) => c.id === activeId) ?? null
-  const model = (connection.status === 'ok' && connection.model) || server?.model || 'Qwen'
+  const model = (connection.status === 'ok' && connection.model) || server?.model || ''
   const streamingIds = useMemo(
     () => new Set([...Object.keys(streaming), ...conversations.filter((c) => c.generating).map((c) => c.id)]),
     [streaming, conversations],

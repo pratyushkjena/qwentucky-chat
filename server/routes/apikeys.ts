@@ -115,7 +115,10 @@ async function forwardV1(req: Request, subpath: string, who: { userId: string; k
   if (req.method === 'POST') {
     try {
       const json = (await req.json()) as Record<string, unknown>
-      if (!json.model) json.model = await resolveModel(env)
+      if (!json.model) {
+        const model = await resolveModel(env)
+        if (model) json.model = model
+      }
       // Admin output cap; ask for usage on streams so it can be logged (harmless for clients that ignore it).
       prepareModelRequest(json)
       body = JSON.stringify(json)
