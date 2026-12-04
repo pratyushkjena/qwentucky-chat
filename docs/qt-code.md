@@ -87,7 +87,7 @@ These settings keep the context small:
 - Background memory agents are off, because each one adds a model call to each turn. `QWEN.md` and `/memory` still work. To turn them on, set `"memory": { "enableManagedAutoMemory": true }` in your settings.
 - A subagent gets its own new context window for a large search. It sends back only a summary.
 
-## qt-work: control a session from the browser
+## Control a session from the browser with qt-work
 
 In a `qt` session, type `/remote-control` or `/rc`.
 

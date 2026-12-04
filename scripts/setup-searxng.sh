@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Installs a private SearXNG instance into ./searxng for the app's web_search tool.
-# Re-run any time to update it. `npm run dev` starts it automatically afterwards.
+# Re-run any time to update it. The qt-chat server (npm start or npm run dev) starts it automatically.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 DIR="$PWD/searxng"
 PY="$DIR/.venv/bin/python"
 
-command -v uv >/dev/null || { echo "uv is not installed. Run: brew install uv" >&2; exit 1; }
+command -v uv >/dev/null || { echo "uv is not installed. See https://docs.astral.sh/uv/getting-started/installation/" >&2; exit 1; }
 mkdir -p "$DIR"
 
 if [ -d "$DIR/src/.git" ]; then
@@ -28,7 +28,7 @@ uv pip install --quiet --python "$PY" --no-build-isolation -e "$DIR/src"
 if [ ! -f "$DIR/settings.yml" ]; then
   echo "→ Writing searxng/settings.yml"
   cat > "$DIR/settings.yml" <<YML
-# Private SearXNG for qt-chat. Only reachable from this Mac (127.0.0.1).
+# Private SearXNG for qt-chat. Only reachable from this computer (127.0.0.1).
 use_default_settings: true
 general:
   instance_name: "qt-chat search"
@@ -44,4 +44,4 @@ search:
 YML
 fi
 
-echo "✓ SearXNG installed. Start (or restart) \`npm run dev\` and turn on 🌐 Search in the composer."
+echo "✓ SearXNG installed. Restart qt-chat and turn on Search in the composer."
