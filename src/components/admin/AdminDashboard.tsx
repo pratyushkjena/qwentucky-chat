@@ -513,7 +513,7 @@ function ActiveTab({ openPerson }: { openPerson: (id: string) => void }) {
         <Stat label="Chat replies" value={num(t.chatGenerating)} sub="being written now" />
       </div>
 
-      <Card title="Model capacity for coding agents" subtitle="Agent requests share the GPU with chat; extra requests wait in line">
+      <Card title="Model capacity for coding agents" subtitle="Agent requests share the model server with chat; extra requests wait in line">
         <div className="h-2.5 overflow-hidden rounded-full bg-surface-2">
           <div className={`h-full rounded-full transition-all ${used >= 1 ? 'bg-warning' : 'bg-accent'}`} style={{ width: `${used * 100}%` }} />
         </div>

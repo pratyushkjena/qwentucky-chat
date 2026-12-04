@@ -2,7 +2,7 @@
 //
 // A person runs `qt --remote` on their computer. qt-code's dual output streams the session's events to a small
 // bridge inside the qt-code process, which relays them here over plain HTTP (no inbound ports on the laptop, and
-// it passes through our nginx + ngrok like chat streaming does):
+// it passes through the same reverse proxy or tunnel as chat streaming):
 //
 //   Bridge (API key: Authorization: Bearer qt-...)
 //     POST /work/bridge/sessions                  register a session  -> { id, url }

@@ -1,28 +1,31 @@
-# qt-code: the Qwentucky coding agent
+# qt-code, the coding agent
 
-`qt-code` (or just `qt`) is a coding agent for your terminal, like Claude Code or Codex, that runs on our own
-self-hosted model. It's our fork of [Qwen Code](https://github.com/QwenLM/qwen-code), kept in the
-`qwentucky-code` repository.
+`qt-code` (short name `qt`) is a coding agent for the terminal. It uses the model of your qt-chat server. It reads and edits the files of your project and runs commands after you approve them. It can also split work across subagents.
 
-It reads and edits files in your project, runs commands (with your approval), and can split work across
-subagents and agent teams. The code runs on **your** computer; only model requests go to the server.
+qt-code is a fork of [Qwen Code](https://github.com/QwenLM/qwen-code) by the Qwen team, which has the Apache-2.0 license. The fork is in the [qwentucky-code](https://github.com/pratyushkjena/qwentucky-code) repository. qt-chat does not contain qt-code. A qt-chat server can give out qt-code releases that an admin publishes (see [Publish a release](#publish-a-release)).
+
+qt-code runs on your computer. Only the requests to the model go to the qt-chat server.
+
+In the examples, `https://chat.example.com` is the address of your qt-chat server.
 
 ## Install
 
-One line, on macOS, Linux or WSL (no root needed):
+Run this command on macOS, Linux or WSL. You do not need root access:
 
 ```bash
-curl -fsSL https://stole-napped-railway.ngrok-free.dev/install.sh | bash
+curl -fsSL https://chat.example.com/install.sh | bash
 ```
 
-It installs `qt-code` and `qt` into `~/.local/bin`, adds that to your PATH, and signs you in. If you don't have
-Node.js 22 or newer it downloads a private copy for qt-code (your system's Node isn't touched). Upgrade any time
-with `qt-code update`.
+The installer puts `qt-code` and `qt` in `~/.local/bin` and adds that folder to your PATH. Then it signs you in. If you do not have Node.js 22 or newer, it downloads a private copy of Node.js for qt-code. It does not change the Node.js of your system.
 
-Installing doesn't touch a stock `qwen` install: qt-code keeps its own settings in `~/.qwentucky-code`.
+qt-code keeps its settings in `~/.qwentucky-code`. It does not change a Qwen Code installation.
 
-To uninstall: `rm -rf ~/.local/share/qwentucky-code ~/.local/bin/qt ~/.local/bin/qt-code ~/.qwentucky-code`
-(and revoke its key under **Account → API keys**).
+To update qt-code, run `qt-code update`.
+
+To remove qt-code:
+
+1. Run `rm -rf ~/.local/share/qwentucky-code ~/.local/bin/qt ~/.local/bin/qt-code ~/.qwentucky-code`.
+2. In qt-chat, revoke its key under **Account**, **API keys**.
 
 ## Sign in
 
@@ -30,133 +33,125 @@ To uninstall: `rm -rf ~/.local/share/qwentucky-code ~/.local/bin/qt ~/.local/bin
 qt-code login
 ```
 
-It prints a link and a code like `BCDF-GHJK` and opens your browser. Sign in to qwentucky-chat if asked, check
-that the code and computer name match, and press **Approve**. The terminal finishes by itself.
+The command shows a link and a code, for example `BCDF-GHJK`. It also opens your browser.
 
-Behind the scenes this creates a personal API key named `qt-code · <your computer>`. You'll see it under
-**Account → API keys**, and you can revoke it there at any time (do that if a laptop is lost).
+1. Sign in to qt-chat if the page asks.
+2. Make sure that the code and the computer name are correct.
+3. Click **Approve**.
 
-Other commands:
+The terminal then continues without more input.
+
+The sign-in makes a personal API key with the name `qt-code · <your computer>`. You can see it under **Account**, **API keys**. You can revoke it there at any time, for example if you lose a laptop.
 
 | Command | What it does |
 | --- | --- |
-| `qt-code status` | Shows the server, account and model, and checks the connection |
-| `qt-code update` | Installs the latest release from the server |
-| `qt-code logout` | Forgets the key on this computer (revoke it in the web app to disable it) |
-| `qt-code login --server https://…` | Signs in to a different qwentucky-chat server |
-| `qt-code login --no-browser` | Prints the link instead of opening a browser (SSH sessions) |
+| `qt-code status` | Shows the server, the account and the model, and does a check of the connection |
+| `qt-code update` | Installs the newest release from the server |
+| `qt-code logout` | Removes the key from this computer. Revoke the key in qt-chat to disable it. |
+| `qt-code login --server https://...` | Signs in to a different qt-chat server |
+| `qt-code login --no-browser` | Shows the link but does not open a browser. Use it in SSH sessions. |
 
 ## Use it
 
 ```bash
 cd your-project
-qt            # interactive
-qt -p "explain what src/server.ts does"   # one-off, prints the answer and exits
+qt                                         # interactive session
+qt -p "explain what src/server.ts does"    # one question, then exit
 ```
 
-Everything from Qwen Code works: `/help`, `/model`, `/agents`, `/memory`, MCP servers, `QWEN.md` project
-notes, and so on. See the [Qwen Code docs](https://qwenlm.github.io/qwen-code-docs/) for details.
+The commands of Qwen Code also work in qt-code. Examples are `/help`, `/model`, `/agents`, `/memory`, MCP servers and `QWEN.md` project notes. For more information, see the [Qwen Code documentation](https://qwenlm.github.io/qwen-code-docs/).
 
-**Multi-agent features are on by default:** subagents, agent teams and parallel workflows. To turn one off for a
-session, set `QWEN_CODE_ENABLE_AGENT_TEAM=0` or `QWEN_CODE_ENABLE_WORKFLOWS=0`.
+Subagents, agent teams and parallel workflows are on by default. To turn one off for a session, set `QWEN_CODE_ENABLE_AGENT_TEAM=0` or `QWEN_CODE_ENABLE_WORKFLOWS=0`.
 
 ## Permission modes
 
-Like Claude Code, qt-code has levels of permission. Switch with **Shift+Tab**, `/approval-mode <mode>`, or the
-mode menu under the message box in qt-work:
+To change the mode, press **Shift+Tab**, type `/approval-mode <mode>`, or use the mode menu in qt-work.
 
 | Mode | `/approval-mode` | File edits | Shell commands |
 | --- | --- | --- | --- |
-| Plan | `plan` | No (read-only analysis and a plan) | No |
-| **Ask** (our default) | `default` | Asks first | Asks first |
+| Plan | `plan` | No. It reads files and writes a plan. | No |
+| Ask (default) | `default` | Asks first | Asks first |
 | Accept edits | `auto-edit` | Automatic | Asks first |
-| Auto | `auto` | The model judges each action (an extra model call each time) | Same |
-| YOLO | `yolo` | Automatic | Automatic; use only in throwaway folders |
+| Auto | `auto` | The model decides for each action. This is one more model call for each action. | Same as file edits |
+| YOLO | `yolo` | Automatic | Automatic. Use it only in folders that you can lose. |
 
-To change the default for yourself, set `"tools": { "approvalMode": "auto-edit" }` in
-`~/.qwentucky-code/settings.json`.
+To change your default mode, set `"tools": { "approvalMode": "auto-edit" }` in `~/.qwentucky-code/settings.json`.
 
 ## Context window
 
-qt-code works within a 64k-token window and compacts older history automatically at about 85% (or run
-`/compress`). A fresh session starts at roughly 14k tokens (system prompt, tool definitions, project overview);
-`/context` shows the breakdown for your session. Large repositories and long `QWEN.md` files add to it.
+qt-code uses a context window of 64,000 tokens. At about 85%, it compresses older history automatically. You can also type `/compress`. A new session starts at about 14,000 tokens for the system prompt, the tool definitions and a project overview. Type `/context` to see the details for your session. Large repositories and long `QWEN.md` files make the start larger.
 
-To keep the window small, qt-code ships with:
+These settings keep the context small:
 
-- Rarely used tools (agent teams, notebooks, artifacts, image display, …) loaded on demand through `tool_search`
-  instead of described in every request. They still work when asked for.
-- Background memory agents (automatic memory extraction, consolidation and skill review) off: they cost an extra
-  model call per turn on the shared GPU. `QWEN.md` and `/memory` still work. Turn them on in your settings with
-  `"memory": { "enableManagedAutoMemory": true }`.
-- Subagents for big searches: each gets its own fresh window and returns only a summary.
+- qt-code loads tools that people use rarely only when they are necessary, through `tool_search`. Examples are agent teams, notebooks and image display.
+- Background memory agents are off, because each one adds a model call to each turn. `QWEN.md` and `/memory` still work. To turn them on, set `"memory": { "enableManagedAutoMemory": true }` in your settings.
+- A subagent gets its own new context window for a large search. It sends back only a summary.
 
-## qt-work: drive a session from the browser or your phone
+## qt-work: control a session from the browser
 
-In any `qt` session, type:
+In a `qt` session, type `/remote-control` or `/rc`.
 
-```
-/remote-control      (or /rc)
-```
+The command shows a link. The session, with all its history, then shows under **qt-work** in the qt-chat sidebar. The address is `/work`. In qt-work you can do these tasks:
 
-It prints a link, and the session (including everything so far) shows up under **qt-work** in the web app (sidebar → qt-work, or `/work`). From there you can
-follow it live (answers, thinking, tool calls and their output), send messages and slash commands (`/compress`,
-`/approval-mode`, `/quit`…), attach up to 4 images, and **Approve** or **Deny** file edits and commands. The
-terminal keeps working too; whichever side answers an approval first wins.
+- Follow the session live: answers, thinking, tool calls and their output.
+- Send messages and slash commands, for example `/compress`, `/approval-mode` or `/quit`.
+- Attach up to 4 images.
+- Approve or deny file edits and commands.
 
-- Only you can see your sessions. Approvals made in the web app are written to the audit log.
-- Everything goes out from your computer over HTTPS; no ports are opened on it.
-- qt-code asks before every file edit and shell command by default ("Ask Permissions"), so approvals reach your
-  phone. Switch with Shift+Tab or `/approval-mode` in a session.
-- `/remote-control off` stops mirroring (the session moves to **Ended** in qt-work); `/remote-control status`
-  shows the link again. To turn it on from the start, run `qt --remote` (or set `QT_REMOTE=1`).
-- Until you turn it on, nothing about the session leaves your computer.
-- Closing the terminal ends the session; it then moves to **Ended** in qt-work, where you can read or delete it.
-- Not yet: starting a brand-new session from the web app, or stopping a running answer from it (use the
-  terminal for both).
+The terminal also continues to work. The first approval from the terminal or from qt-work is the one that counts.
 
-## Limits and fair use
+- Only you can see your sessions. qt-chat writes approvals from qt-work to the audit log.
+- Your computer sends all data out over HTTPS. qt-work does not open ports on your computer.
+- In Ask mode, qt-code asks before each file edit and shell command. These approvals go to qt-work too.
+- `/remote-control off` stops the mirror. The session then moves to **Ended** in qt-work. `/remote-control status` shows the link again.
+- To start a session with qt-work on, run `qt --remote` or set `QT_REMOTE=1`.
+- Before you turn it on, no data about the session leaves your computer.
+- When you close the terminal, the session ends and moves to **Ended**. There you can read or delete it.
 
-The model runs on one GPU with a few parallel slots, shared by everyone's chats and agents. So the server limits
-coding agents (anything sending `X-QT-Client`, or a known agent CLI's User-Agent):
+qt-work cannot start a new session or stop a running answer. Use the terminal for these tasks.
 
-| Setting (server `.env`) | Default | Meaning |
+## Limits for coding agents
+
+A model server often has only a few parallel slots, and chats and agents share them. Thus qt-chat limits coding agents. An agent request is a request with the `X-QT-Client` header or with the User-Agent of a known agent tool.
+
+| Setting in the server `.env` | Default | Meaning |
 | --- | --- | --- |
-| `AGENT_MAX_PER_USER` | 2 | Agent requests one person can have running at once |
-| `AGENT_MAX_TOTAL` | 3 | Agent requests across everyone (leaves a slot for chat) |
-| `AGENT_QUEUE_SECONDS` | 300 | How long an extra request waits in line before getting a 429 |
+| `AGENT_MAX_PER_USER` | 2 | The number of agent requests that one person can run at the same time |
+| `AGENT_MAX_TOTAL` | 3 | The number of agent requests for all people together |
+| `AGENT_QUEUE_SECONDS` | 300 | The time that an extra request waits. After this time it gets HTTP 429. |
 
-Extra requests wait in line rather than fail, so a swarm of subagents just runs a couple at a time. Agent usage
-shows up as **Coding agents (qt-code)** in the admin dashboard, separate from chat and plain API use.
-
-qt-code compresses its conversation at a 64k-token context window (the server's 131k pool is shared), and uses
-Qwen's recommended sampling for thinking mode.
+Extra requests wait in a queue. They do not fail at once. Thus many subagents run a few at a time. The admin dashboard shows agent usage separately from chat and API usage.
 
 ## Privacy
 
-qt-code ships with usage statistics, telemetry and upstream auto-update **off**. Prompts and code go only to
-the qwentucky-chat server you signed in to.
+qt-code has usage statistics, telemetry and automatic updates from the original project off. Prompts and code go only to the qt-chat server that you signed in to.
 
-## Publishing a release (for admins)
+## Publish a release
 
-The server hands out the installer and package from `QT_CODE_RELEASES_DIR` (default `./releases/qwentucky-code`,
-gitignored): `GET /install.sh` (with this server's `PUBLIC_URL` filled in), `GET /downloads/qwentucky-code/latest.json`
-and the `.tgz`. All public; using qt-code still needs a sign-in. To publish a new build, in the qwentucky-code repo:
+This section is for admins.
+
+The server gives out the installer and the package from `QT_CODE_RELEASES_DIR` (default `./releases/qwentucky-code`, which git ignores):
+
+- `GET /install.sh`, with the `PUBLIC_URL` of this server in it
+- `GET /downloads/qwentucky-code/latest.json`
+- the `.tgz` package
+
+These files are public. To use qt-code, a person must still sign in.
+
+To publish a new build, run these commands in the qwentucky-code repository:
 
 ```bash
 npm run build && npm run bundle
 node qwentucky/scripts/package.js --publish /path/to/qwentucky-chat/releases/qwentucky-code
 ```
 
-No restart needed: the next `install.sh` or `qt-code update` picks it up. The installer checks the SHA-256 in
-`latest.json`, and the three newest packages are kept.
+You do not need to restart qt-chat. The next `install.sh` or `qt-code update` uses the new release. The installer does a check of the SHA-256 in `latest.json`. The command keeps the 3 newest packages.
 
-## How sign-in works (for admins)
+## How the sign-in works
 
-It's the OAuth device flow (RFC 8628), implemented in `server/routes/device.ts`:
+This section is for admins. The sign-in uses the OAuth device flow (RFC 8628). The code is in `server/routes/device.ts`.
 
-1. `POST /device/code` (public) returns a secret `device_code` and a short `user_code`. Rate-limited per IP;
-   codes expire after 10 minutes and are kept only in memory.
-2. The person opens `/device`, signs in, sees the client name, computer name and IP, and approves or denies.
-   Approving creates a personal API key and is written to the audit log (`device.approve`).
-3. `POST /device/token` (polled by the CLI) returns the key exactly once, then forgets it.
+1. `POST /device/code` is public. It returns a secret `device_code` and a short `user_code`. It has a rate limit for each IP address. Codes expire after 10 minutes. The server keeps them only in memory.
+2. The person opens `/device` and signs in. The page shows the client name, the computer name and the IP address. The person approves or denies.
+3. An approval makes a personal API key. The server writes the approval to the audit log as `device.approve`.
+4. The CLI polls `POST /device/token`. This endpoint returns the key one time and then forgets it.

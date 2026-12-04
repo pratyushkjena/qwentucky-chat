@@ -28,7 +28,7 @@ import { workSessionsOverview } from './work.ts'
 const DAY = 86_400_000
 const COST = '(coalesce(prompt_tokens,0) * price_in + coalesce(completion_tokens,0) * price_out) / 1e6'
 
-/** Viewer's offset in minutes, as Date#getTimezoneOffset() returns it (IST = -330). */
+/** Viewer's offset in minutes, as Date#getTimezoneOffset() returns it (UTC+5:30 = -330). */
 const tzOf = (v: string | undefined) => {
   const n = Number(v)
   return Number.isFinite(n) && Math.abs(n) <= 14 * 60 ? Math.round(n) : 0

@@ -1,15 +1,33 @@
+# Dependencies and build output
 node_modules
 dist
+dist-*
+*.tsbuildinfo
+
+# Secrets and local configuration (.env.example is the template and stays in git)
 .env
-.env.local
-*.log
-.DS_Store
-dist-live
-searxng/src
-searxng/.venv
-searxng/settings.yml
-searxng/*.log
+.env.*
+!.env.example
+*.pem
+*.key
+*.htpasswd
+.htpasswd
+api_key*.txt
+
+# Data: database, uploads and backups
 data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Local SearXNG install (created by npm run search:setup)
+searxng/
 
 # qt-code releases served at /install.sh (published from the qwentucky-code repo)
 /releases/
+
+# Logs and OS files
+*.log
+.DS_Store

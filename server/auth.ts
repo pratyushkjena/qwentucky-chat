@@ -48,7 +48,7 @@ export const auth = betterAuth({
     window: 60,
     max: 120,
     customRules: {
-      '/sign-in/email': { window: 60, max: 10 }, // per IP; a campus NAT can put many people behind one address
+      '/sign-in/email': { window: 60, max: 10 }, // per IP; a shared NAT can put many people behind one address
       '/reset-password': { window: 60, max: 5 },
       '/change-password': { window: 60, max: 5 },
     },
